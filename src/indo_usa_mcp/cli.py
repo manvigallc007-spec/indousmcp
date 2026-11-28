@@ -233,6 +233,11 @@ def cmd_movies_refresh(args: argparse.Namespace) -> None:
     _print(movies.refresh())
 
 
+def cmd_deals_refresh(args: argparse.Namespace) -> None:
+    from . import deals
+    _print(deals.refresh())
+
+
 def cmd_llm_check(args: argparse.Namespace) -> None:
     from . import assistant
     _print(assistant.diagnose())
@@ -740,6 +745,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("movies-refresh",
                    help="Refresh Indian movies in US theaters from TMDB (needs TMDB_API_KEY)"
                    ).set_defaults(func=cmd_movies_refresh)
+
+    sub.add_parser("deals-refresh",
+                   help="Import live DealsBanana coupons now (needs DEALSBANANA_FEED_URL)"
+                   ).set_defaults(func=cmd_deals_refresh)
 
     sub.add_parser("consulates-seed",
                    help="Seed Indian consulates + embassy (services vertical, deduped)"

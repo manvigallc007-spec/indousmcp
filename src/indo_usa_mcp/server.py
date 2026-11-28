@@ -905,9 +905,14 @@ def get_offers(city: str = "", state: str = "", vertical: str = "", limit: int =
     """Live offers & announcements posted by Indian-American business owners (e.g. "20% off thalis this
     week", "new weekend Garba class"), optionally filtered by city/state/vertical.
 
-    Returns current, non-expired owner posts with the listing they belong to. Great for "any deals near
-    me this week". Returns {'count', 'results': [{title, body, kind, vertical, listing_id, name, city,
-    state, created_at, expires_at}]}.
+    Returns current, non-expired owner posts with the listing they belong to, PLUS live claimable
+    coupons at Indian food businesses from DealsBanana (source='dealsbanana'). Great for "any deals near
+    me this week" / "free biryani coupons in Dallas". Returns {'count', 'results': [{title, body, kind,
+    source, url, vertical, listing_id, name, city, state, created_at, expires_at}]}; DealsBanana items
+    also carry is_free, price_usd (cost to claim), original_value_usd, remaining, coupon_type.
+
+    DealsBanana coupons are claimed and redeemed on dealsbanana.com: always give the user the item's
+    `url` (its DealsBanana claim page) and credit "via DealsBanana". listing_id may be null for them.
     """
     from . import owner_content
     rows = owner_content.live_offers(city=(city or "").strip() or None,

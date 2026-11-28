@@ -75,7 +75,7 @@ PAIRS = [
 
 CATEGORIES = ("restaurants", "temples", "groceries", "professionals", "salons", "events", "apparel",
               "sweets", "studios", "services", "community", "legal", "education", "realestate",
-              "finance", "movies", "employers")
+              "finance", "movies", "employers", "deals")
 
 
 @pytest.mark.parametrize("theme_name,palette", [("light", LIGHT), ("dark", DARK)])

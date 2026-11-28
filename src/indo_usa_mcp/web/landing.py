@@ -788,7 +788,7 @@ def browse_city(request: Request) -> HTMLResponse:
                   f" · <a href='/chat'>{html.escape(tr['ask_picks'])}</a>{best_link}</p>")
     map_html = mapview.render(rows, v, title=h1)
     body = (crumbs + _cathead(v) + f"<h1>{html.escape(h1)}</h1>"
-            f"{fbar}{count_line}{map_html}{cards}"
+            f"{fbar}{count_line}{_deals_strip(city, state)}{map_html}{cards}"
             f"<p><a class='cta' href='/chat'>{html.escape(tr['ask_picks'])} →</a></p>")
     # A real listing photo is the most clickable share image; fall back to a tailored city card
     # (better than the generic home default) when no listing has one.
@@ -919,6 +919,115 @@ def movies_page(request: Request) -> HTMLResponse:
                  "Latest Hindi, Telugu, Tamil, Malayalam and other Indian movies now playing in US "
                  "theaters — find showtimes and buy tickets near you.", body,
                  canonical=f"{_base()}/movies", image=f"{_base()}/og.png?kind=movies")
+
+
+_DEALS_CSS = """<style>
+.deals{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px;margin-top:16px}
+.deal{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;color:inherit;text-decoration:none}
+.deal:hover{border-color:var(--brand-strong)}
+.deal img{width:100%;aspect-ratio:16/10;object-fit:cover;background:var(--panel-2)}
+.dbody{padding:11px 12px;display:flex;flex-direction:column;gap:6px;flex:1}
+.dbody h3{margin:0;font-size:15px;line-height:1.25}
+.dbody .dmeta{color:var(--muted);font-size:12.5px}
+.dbody p{margin:0;font-size:12.5px;color:var(--ink-2);flex:1}
+.dpills{display:flex;flex-wrap:wrap;gap:6px}
+.dpill{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line)}
+.dpill.free{border-color:var(--brand-strong);font-weight:600}
+.dcta{margin-top:6px;background:var(--brand-strong);color:var(--panel);text-align:center;padding:8px;border-radius:9px;font-size:13px;font-weight:600}
+.deal:hover .dcta{background:var(--brand-strong-d)}
+.dstrip{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:12px 0;background:var(--panel)}
+.dstrip a{display:block;margin:4px 0}
+</style>"""
+
+
+def _deal_card(o: dict) -> str:
+    """One deal. DealsBanana coupons ALWAYS link out to their DealsBanana claim page (claiming + the QR
+    live there); owner offers link to the owner's listing page here."""
+    from .. import deals
+    esc = html.escape
+    partner = o.get("partner")
+    img = (f"<img src='{esc(o['image_url'])}' alt='' loading='lazy' onerror='this.remove()'>"
+           if o.get("image_url") else "")
+    pills = []
+    if partner:
+        pills.append(f"<span class='dpill{' free' if deals.price_label(o) == 'Free' else ''}'>"
+                     f"{esc(deals.price_label(o))}</span>")
+        if o.get("original_value_usd"):
+            pills.append(f"<span class='dpill'>${o['original_value_usd']:g} value</span>")
+        if o.get("remaining"):
+            pills.append(f"<span class='dpill'>{int(o['remaining'])} left</span>")
+        if o.get("expires_at"):
+            pills.append(f"<span class='dpill'>{esc(deals.ends_label(o))}</span>")
+    place = ", ".join(x for x in ((o.get("city") or "").title(), (o.get("state") or "").upper()) if x)
+    meta = " · ".join(esc(x) for x in (o.get("name"), place) if x)
+    body = f"<p>{esc((o.get('body') or '')[:160])}</p>" if o.get("body") else "<p></p>"
+    cta = "Claim on DealsBanana →" if partner else "View offer →"
+    ext = " target='_blank' rel='noopener'" if partner else ""
+    return (f"<a class='deal' href='{esc(o['url'])}'{ext}>{img}<div class='dbody'>"
+            f"<h3>{esc(o.get('title') or 'Deal')}</h3><div class='dmeta'>{meta}</div>"
+            f"<div class='dpills'>{''.join(pills)}</div>{body}<span class='dcta'>{cta}</span></div></a>")
+
+
+def _deals_strip(city: str, state: str) -> str:
+    """'🎟 Deals in Irving' on city pages — only when there are live deals there."""
+    try:
+        from .. import owner_content
+        rows = owner_content.live_offers(city=city, state=state, limit=4)
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    links = "".join(
+        f"<a href='{html.escape(o['url'])}'"
+        + (" target='_blank' rel='noopener'" if o.get("partner") else "")
+        + f">🎟 <b>{html.escape(o.get('title') or 'Deal')}</b>"
+        + (f" <span class='muted'>· {html.escape(o['name'])}</span>" if o.get("name") else "") + "</a>"
+        for o in rows)
+    return (_DEALS_CSS + f"<div class='dstrip'><b>Deals in {html.escape(city.title())}</b>{links}"
+            f"<a href='/deals?city={quote(city)}'>All deals →</a></div>")
+
+
+def deals_page(request: Request) -> HTMLResponse:
+    """Live deals: owner offers + DealsBanana coupons (claimed on dealsbanana.com)."""
+    from .. import deals, owner_content
+    city = (request.query_params.get("city") or "").strip() or None
+    rows = owner_content.live_offers(city=city, limit=60)
+    on = "background:var(--brand-strong);color:var(--panel);border-color:var(--brand-strong)"
+    chips = f"<a class='chip' href='/deals'" + ("" if city else f" style='{on}'") + ">All</a>"
+    for c in deals.cities()[:16]:
+        active = bool(city) and city.lower() == (c["city"] or "").lower()
+        chips += (f"<a class='chip' href='/deals?city={quote(c['city'])}'"
+                  + (f" style='{on}'" if active else "")
+                  + f">{html.escape(c['city'])}, {html.escape(c['state'] or '')} ({c['n']})</a>")
+    h1 = f"Deals in {city.title()}" if city else "Deals at Indian restaurants &amp; shops"
+    credit = ("<p class='muted' style='margin-top:22px;font-size:12.5px'>Coupons from "
+              f"<a href='{deals.SOURCE_URL}' target='_blank' rel='noopener'>DealsBanana</a> — claim them "
+              "there, then show the QR at the restaurant.</p>")
+    if not rows:
+        body = (f"<h1>{h1}</h1><p class='muted'>No live deals right now — check back soon, or "
+                f"<a href='/chat'>ask {html.escape(settings.assistant_name)}</a>.</p>"
+                + (f"<div class='chips'>{chips}</div>" if city else ""))
+        return _page(f"Deals · {settings.platform_name}", "Live deals at Indian food businesses.",
+                     body, canonical=f"{_base()}/deals", noindex=True)
+    ld = json.dumps({"@context": "https://schema.org", "@type": "ItemList", "name": "Live deals",
+                     "numberOfItems": len(rows), "itemListElement": [
+                         {"@type": "ListItem", "position": i + 1, "item": {
+                             "@type": "Offer", "name": o.get("title"), "url": o.get("url"),
+                             **({"price": o["price_usd"] or 0, "priceCurrency": "USD"}
+                                if o.get("partner") else {}),
+                             **({"validThrough": o["expires_at"]} if o.get("expires_at") else {}),
+                             **({"offeredBy": {"@type": "LocalBusiness", "name": o["name"]}}
+                                if o.get("name") else {})}}
+                         for i, o in enumerate(rows)]})
+    body = (_DEALS_CSS + f"<div class='bhero'><h1>{h1}</h1>"
+            f"<p>{len(rows)} live · free food, BOGO and discounts at Indian restaurants, sweet shops "
+            "and cafés.</p></div>"
+            f"<div class='chips'>{chips}</div><div class='deals'>{''.join(_deal_card(o) for o in rows)}</div>"
+            + credit)
+    return _page(f"{'Deals in ' + city.title() if city else 'Deals'} · {settings.platform_name}",
+                 "Live coupons and offers at Indian restaurants, sweet shops and cafés across the USA — "
+                 "free biryani, BOGO, percent-off and more.", body, jsonld=ld,
+                 canonical=f"{_base()}/deals" + (f"?city={quote(city)}" if city else ""))
 
 
 def employers_page(request: Request) -> HTMLResponse:
@@ -1057,7 +1166,7 @@ def events_page(request: Request) -> HTMLResponse:
 def sitemap(request: Request) -> Response:
     base = _base()
     urls = [f"{base}/", f"{base}/browse", f"{base}/explore", f"{base}/events", f"{base}/festivals",
-            f"{base}/today", f"{base}/questions", f"{base}/movies", f"{base}/employers", f"{base}/insights",
+            f"{base}/today", f"{base}/questions", f"{base}/movies", f"{base}/deals", f"{base}/employers", f"{base}/insights",
             f"{base}/for-business", f"{base}/for-agents", f"{base}/submit", f"{base}/about",
             f"{base}/privacy", f"{base}/terms", f"{base}/contact", f"{base}/faq"]
     urls += [f"{base}/browse/{v}" for v in verticals.VERTICALS]
@@ -1421,6 +1530,7 @@ routes = [
     Route("/events", events_page, methods=["GET"]),
     Route("/festivals", festivals_page, methods=["GET"]),
     Route("/movies", movies_page, methods=["GET"]),
+    Route("/deals", deals_page, methods=["GET"]),
     Route("/employers", employers_page, methods=["GET"]),
     Route("/insights", insights, methods=["GET"]),
     Route("/for-business", for_business, methods=["GET"]),

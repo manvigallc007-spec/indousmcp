@@ -49,14 +49,14 @@ _SUGGESTIONS = [
 _CAT_ICON = {"restaurants": "🍛", "temples": "🛕", "groceries": "🛒", "professionals": "🩺",
              "salons": "💇", "events": "🎉", "apparel": "👗", "sweets": "🍬", "studios": "🧘",
              "services": "💸", "community": "🤝", "legal": "⚖️", "education": "📚",
-             "realestate": "🏡", "finance": "🧾", "movies": "🎬", "employers": "💼"}
+             "realestate": "🏡", "finance": "🧾", "movies": "🎬", "employers": "💼", "deals": "🎟"}
 # Category identity colours. These are design-system TOKENS, not literals, so each category
 # gets a hue that stays readable in dark mode too (see --cat-* in web/theme.py). They are
 # emitted into inline styles and assigned from JS, both of which resolve var() fine.
 _CAT_COLOR = {k: f"var(--cat-{k})" for k in (
     "restaurants", "temples", "groceries", "professionals", "salons", "events", "apparel",
     "sweets", "studios", "services", "community", "legal", "education", "realestate",
-    "finance", "movies", "employers")}
+    "finance", "movies", "employers", "deals")}
 # One-line descriptor per category — the shared "identity" used on cards/headers everywhere.
 _CAT_BLURB = {"restaurants": "Dosa, biryani, thali & more", "temples": "Hindu · Sikh · Jain",
               "groceries": "Spices, produce, frozen", "professionals": "Doctors, dentists, clinics",
@@ -557,7 +557,7 @@ function card(c){
   const act=el('div','lc-act');
   if(c.id&&c.vertical)act.appendChild(lnk('/listing/'+c.vertical+'/'+c.id,'Details & reviews'));
   if(c.phone)act.appendChild(lnk('tel:'+c.phone,'Call'));
-  if(c.website)act.appendChild(lnk(c.website,'Visit website',true));
+  if(c.website)act.appendChild(lnk(c.website,c.cta_label||'Visit website',true));
   if(loc)act.appendChild(lnk('https://maps.google.com/?q='+encodeURIComponent((c.name||'')+' '+loc),'Map',true));
   if(act.children.length)d.appendChild(act);
   return d;

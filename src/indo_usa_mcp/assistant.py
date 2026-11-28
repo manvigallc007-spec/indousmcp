@@ -1105,6 +1105,74 @@ def _movies_reply(query: str, filters: dict | None) -> dict:
             "buy tickets near you. 🎬", "cards": cards, "provider": "movies"}
 
 
+# --- deals: "free biryani coupons in Dallas" -> live owner offers + DealsBanana coupons. Every
+# DealsBanana card links to its DealsBanana claim page (claiming + the QR live there). "offer" is
+# deliberately NOT a trigger word: "restaurants that offer catering" is a place search.
+_DEAL_RE = re.compile(r"\b(deals?|coupons?|discounts?|promos?|promotions?|bogo|freebies?|vouchers?)\b"
+                      r"|\d+\s*%\s*off\b|\bpercent off\b")
+_DEAL_STOP = {"deal", "deals", "coupon", "coupons", "discount", "discounts", "promo", "promos",
+              "promotion", "promotions", "bogo", "freebie", "freebies", "voucher", "vouchers", "any",
+              "are", "there", "the", "for", "near", "me", "in", "at", "on", "show", "find", "get",
+              "what", "whats", "some", "good", "best", "this", "week", "weekend", "today", "free",
+              "indian", "restaurant", "restaurants", "food", "off", "percent", "and", "with", "a",
+              "an", "of", "to", "i", "want", "looking", "do", "you", "have", "is", "please", "now"}
+
+
+def _is_deal_query(query: str) -> bool:
+    return bool(_DEAL_RE.search((query or "").lower()))
+
+
+def _deals_reply(query: str, filters: dict | None, geo: dict | None = None) -> dict:
+    """Answer a deal query with deal cards. City = one named in the query (among cities that have
+    deals), else the browser's city; a dish word ('biryani', 'chai') narrows when it matches."""
+    from . import deals, owner_content
+    ql = (query or "").lower()
+    city = next((c["city"] for c in sorted(deals.cities(), key=lambda c: -len(c["city"] or ""))
+                 if c.get("city") and re.search(rf"\b{re.escape(c['city'].lower())}\b", ql)), None)
+    if not city and geo and geo.get("lat") is not None and geo.get("lng") is not None:
+        try:
+            from .pipeline import clean
+            city, _st = clean.fill_location(None, None, float(geo["lat"]), float(geo["lng"]))
+        except Exception:
+            city = None
+    rows = owner_content.live_offers(city=city, limit=40) if city else []
+    note = ""
+    if city and not rows:
+        note = f"I don't see live deals in {city.title()} right now, so here's what's on elsewhere. "
+    if not rows:
+        rows = owner_content.live_offers(limit=40)
+    words = [w for w in re.findall(r"[a-z]+", ql) if w not in _DEAL_STOP and len(w) > 2
+             and not (city and w in city.lower())]
+    if words:
+        hits = [o for o in rows if any(w in f"{o.get('title')} {o.get('body')}".lower() for w in words)]
+        rows = hits or rows
+    if (filters or {}).get("free_only") or re.search(r"\bfree\b", ql):
+        rows = [o for o in rows if not o.get("partner") or o.get("is_free")] or rows
+    rows = rows[:12]
+    if not rows:
+        return {"reply": "There are no live deals right now. Check the Deals page again soon.",
+                "cards": [], "provider": "deals"}
+    cards = []
+    for o in rows:
+        partner = o.get("partner")
+        feats = [x for x in (o.get("name"), ", ".join(x for x in (o.get("city"), o.get("state")) if x))
+                 if x]
+        if partner:
+            feats += [deals.price_label(o)] + ([f"{o['remaining']} left"] if o.get("remaining") else [])
+            if o.get("expires_at"):
+                feats.append(deals.ends_label(o))
+        cards.append({"vertical": "deals", "name": o.get("title"), "id": None,
+                      "description": (o.get("body") or "")[:240], "photo_url": o.get("image_url"),
+                      "website": o.get("url"),       # DealsBanana claim page / our listing page
+                      "cta_label": "Claim on DealsBanana" if partner else "View offer",
+                      "features": feats})
+    where = f" in {city.title()}" if city and not note else ""
+    has_partner = any(o.get("partner") for o in rows)
+    tail = (" Tap a deal to claim it on DealsBanana, then show the QR at the restaurant."
+            if has_partner else "")
+    return {"reply": f"{note}Here are live deals{where}. 🎟{tail}", "cards": cards, "provider": "deals"}
+
+
 # --- festivals: "when is Diwali / how many days until Holi" -> a dated countdown + greeting, instead
 # of falling through to the month-only KB article.
 _FESTIVAL_WORDS = ("festival", "diwali", "deepavali", "holi", "navratri", "durga puja", "dussehra",
@@ -1292,6 +1360,8 @@ def _reply_impl(messages: list[dict], geo: dict | None = None, filters: dict | N
         return _h1b_reply(query, filters)
     if query and _is_festival_query(query):
         return _festival_reply(query, filters)
+    if query and _is_deal_query(query):
+        return _deals_reply(query, filters, geo)
     if _needs_location(messages, geo, filters):
         return {"reply": "Which city or area should I look in? For example: “Edison, NJ”, "
                 "“Jersey City”, or “Bay Area”.", "cards": [], "provider": "clarify"}

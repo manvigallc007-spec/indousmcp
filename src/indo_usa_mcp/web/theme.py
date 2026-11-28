@@ -112,7 +112,7 @@ CATEGORY_HUES: dict[str, tuple[str, str]] = {          # category -> (light, dar
     "community": ("#5d4037", "#be6d54"), "legal": ("#3949ab", "#6f7dcf"),
     "education": ("#008577", "#00c9ad"), "realestate": ("#8d6e63", "#c49e8c"),
     "finance": ("#546e7a", "#8badc0"), "movies": ("#7b1fa2", "#b45fe0"),
-    "employers": ("#455a64", "#8aa6b8"),
+    "employers": ("#455a64", "#8aa6b8"), "deals": ("#b3261e", "#f07167"),
 }
 
 for _cat, (_l, _d) in CATEGORY_HUES.items():

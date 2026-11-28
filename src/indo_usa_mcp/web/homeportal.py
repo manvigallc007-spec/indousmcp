@@ -26,12 +26,15 @@ def _section(title: str, more_href: str, more_label: str, inner: str) -> str:
             f"<div class='pgrid'>{inner}</div></section>")
 
 
-def _card(href: str, title: str, meta: str = "", tag: str = "", thumb: str = "") -> str:
+def _card(href: str, title: str, meta: str = "", tag: str = "", thumb: str = "",
+          external: bool = False) -> str:
     t = f"<span class='pc-tag'>{_esc(tag)}</span>" if tag else ""
     m = f"<div class='pc-meta'>{meta}</div>" if meta else ""
     img = (f"<img src='{_esc(thumb)}' alt='' loading='lazy' onerror='this.remove()' class='pc-thumb'>"
            if thumb else "")
-    return f"<a class='pcard' href='{href}'>{img}<div class='pc-body'>{t}<h3>{_esc(title)}</h3>{m}</div></a>"
+    ext = " target='_blank' rel='noopener'" if external else ""
+    return (f"<a class='pcard' href='{href}'{ext}>{img}<div class='pc-body'>{t}<h3>{_esc(title)}</h3>"
+            f"{m}</div></a>")
 
 
 # ------------------------------------------------------------------ sections
@@ -123,9 +126,13 @@ def _deals() -> str:
         for o in rows:
             loc = ", ".join(x for x in ((o.get("city") or "").title(), (o.get("state") or "").upper()) if x)
             meta = " · ".join(x for x in (_esc(o.get("name")), _esc(loc)) if x)
-            inner += _card(f"/listing/{o['vertical']}/{o['listing_id']}", o.get("title") or "Offer",
-                           meta=meta, tag="Deal")
-        return _section("🏷️ Deals &amp; offers", "/browse", "Browse", inner)
+            if o.get("partner"):       # coupons open on DealsBanana, never here
+                inner += _card(_esc(o["url"]), o.get("title") or "Deal", meta=meta,
+                               tag="Deal · DealsBanana", thumb=o.get("image_url") or "", external=True)
+            else:
+                inner += _card(o.get("url") or f"/listing/{o['vertical']}/{o['listing_id']}",
+                               o.get("title") or "Offer", meta=meta, tag="Deal")
+        return _section("🏷️ Deals &amp; offers", "/deals", "All deals", inner)
     except Exception:
         return ""
 

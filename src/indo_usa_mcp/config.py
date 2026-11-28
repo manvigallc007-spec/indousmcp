@@ -212,6 +212,11 @@ class Settings(BaseSettings):
     # The Movie Database (TMDB) API key — powers the "Indian movies in US theaters" vertical (free,
     # non-commercial; get one at themoviedb.org -> Settings -> API). Blank = the movies agent idles.
     tmdb_api_key: str = ""
+    # DealsBanana's public coupon feed (JSON Feed 1.1, keyless, meant for agents to poll) — live coupons
+    # at Indian food businesses, imported hourly by the `dealsbanana` agent and shown with owner offers
+    # (/deals, homepage, listing pages, get_offers). Normally
+    # https://dealsbanana.com/api/v1/feeds/coupons.json . Blank = the agent idles.
+    dealsbanana_feed_url: str = ""
 
     # Payments (Stripe) — optional. Blank secret key = payments disabled (manual featuring).
     stripe_secret_key: str = ""

@@ -218,12 +218,20 @@ def _offers_html(v: str, listing_id: int) -> str:
         posts = owner_content.active_posts(v, listing_id)
     except Exception:
         posts = []
-    if not posts:
+    from .. import deals
+    coupons = deals.for_listing(v, listing_id)        # DealsBanana coupons for this same business
+    if not posts and not coupons:
         return ""
     rows = "".join(
         f"<div style='margin:4px 0'>{'🏷️' if p['kind'] == 'offer' else '📣'} "
         f"<b>{html.escape(p['title'])}</b>"
         + (f" — {html.escape(p['body'])}" if p.get("body") else "") + "</div>" for p in posts)
+    rows += "".join(          # claimed on DealsBanana -> the link always goes there
+        f"<div style='margin:4px 0'>🎟 <b>{html.escape(c['title'])}</b> "
+        f"<span class='muted'>· {html.escape(deals.price_label(c))}"
+        + (f" · {html.escape(deals.ends_label(c))}" if c.get("expires_at") else "") + "</span> "
+        f"<a href='{html.escape(c['url'])}' target='_blank' rel='noopener'>Claim on DealsBanana →</a>"
+        "</div>" for c in coupons)
     return ("<div style='background:var(--warm-tint);border:1px solid var(--warm-1);border-radius:12px;"
             f"padding:12px 14px;margin:10px 0'>{rows}</div>")
 

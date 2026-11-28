@@ -51,10 +51,11 @@ def active_posts(vertical: str, listing_id: int) -> list[dict]:
 
 
 def live_offers(city: str | None = None, state: str | None = None, vertical: str | None = None,
-                limit: int = 20) -> list[dict]:
+                limit: int = 20, include_partner: bool = True) -> list[dict]:
     """Current, non-expired owner posts across all listings, joined to the listing (name/city/state),
-    optionally filtered by city/state/vertical. Powers the get_offers MCP tool + any 'deals near me'
-    surface. Newest first. Only reviewable verticals carry listings; unknown filters return []."""
+    optionally filtered by city/state/vertical, merged with live partner (DealsBanana) coupons. Powers
+    the get_offers MCP tool + every 'deals near me' surface. Newest first. Each item carries `source`
+    ('owner' | 'dealsbanana') and `url` (our listing page, or the partner's claim page)."""
     from . import verticals
     verts = [vertical] if vertical else [v for v in verticals.VERTICALS if v != "events"]
     verts = [v for v in verts if v in verticals.VERTICALS]
@@ -83,7 +84,12 @@ def live_offers(city: str | None = None, state: str | None = None, vertical: str
             out.append({"title": r["title"], "body": r.get("body"), "kind": r["kind"], "vertical": v,
                         "listing_id": r["listing_id"], "name": r["name"], "city": r.get("city"),
                         "state": r.get("state"), "created_at": str(r["created_at"]),
-                        "expires_at": str(r["expires_at"]) if r.get("expires_at") else None})
+                        "expires_at": str(r["expires_at"]) if r.get("expires_at") else None,
+                        "source": "owner", "url": f"/listing/{v}/{r['listing_id']}"})
+    if include_partner:
+        # Coupons syndicated from DealsBanana (claimed on their site; `url` is the claim link).
+        from . import deals
+        out += deals.live(city=city, state=state, vertical=vertical, limit=limit)
     out.sort(key=lambda x: x["created_at"], reverse=True)
     return out[:limit]
 

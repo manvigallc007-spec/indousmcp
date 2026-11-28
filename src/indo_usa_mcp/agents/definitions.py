@@ -952,6 +952,18 @@ class MoviesAgent(Agent):
         return movies.refresh()
 
 
+class DealsBananaAgent(Agent):
+    name = "dealsbanana"
+    description = ("Imports live coupons from DealsBanana's public feed (Indian food businesses), links "
+                   "them to our listings, and retires the ones that left the feed. Idles without "
+                   "DEALSBANANA_FEED_URL.")
+    default_interval_s = 3600   # the feed itself refreshes hourly
+
+    def run(self, **params: Any) -> dict[str, Any]:
+        from .. import deals
+        return deals.refresh()
+
+
 class LlmEnrichmentAgent(Agent):
     name = "llm_enrichment"
     description = ("Writes grounded LLM descriptions + review summaries for listings that lack them "
@@ -1247,6 +1259,7 @@ ALL_AGENTS = [
     ReportingAgent(),
     MonitoringAgent(),
     MoviesAgent(),
+    DealsBananaAgent(),
     LlmEnrichmentAgent(),
     CurationAgent(),
     GeoBackfillAgent(),
