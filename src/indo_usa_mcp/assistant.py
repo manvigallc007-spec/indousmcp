@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
+import threading
+import time
 from typing import Any
 
 import httpx
@@ -480,18 +483,109 @@ def _location_note(geo: dict | None) -> str | None:
 
 
 # ------------------------------------------------------------------- LLM transport
+_log = logging.getLogger(__name__)
+
+# ---- main + backup LLM ---------------------------------------------------------------------------
+# Every LLM call goes through _chat / _chat_stream, which try the main provider and then the backup
+# (LLM_FALLBACK_*). A main provider that fails is skipped for a while so visitors don't wait on a
+# dead endpoint every message, and a hard failure (bad key, retired model) emails the admin once
+# per 6 hours -- in Aug-Nov 2026 Groq retired our model and nobody noticed for three months.
+_PRIMARY_SKIP_UNTIL = 0.0
+_ALERTED_AT = 0.0
+_HARD_SKIP_S = 600          # 4xx (not 429): retired model / bad key -- won't fix itself quickly
+_SOFT_SKIP_S = 60           # 429 / 5xx / timeout: transient
+_ALERT_EVERY_S = 6 * 3600
+
+
+def _primary_endpoint() -> dict | None:
+    if not (settings.llm_enabled and settings.effective_llm_base_url and settings.effective_llm_model):
+        return None
+    return {"name": "main", "provider": settings.llm_provider, "base": settings.effective_llm_base_url,
+            "key": settings.llm_api_key, "model": settings.effective_llm_model}
+
+
+def _fallback_endpoint() -> dict | None:
+    if not settings.llm_fallback_enabled:
+        return None
+    return {"name": "backup", "provider": settings.llm_fallback_provider,
+            "base": settings.effective_fallback_base_url, "key": settings.llm_fallback_api_key,
+            "model": settings.effective_fallback_model}
+
+
+def _endpoints() -> list[dict]:
+    """Main then backup. While the main one is in its skip window it goes last (still tried if the
+    backup also fails, so a recovered main provider is picked up without waiting)."""
+    main, backup = _primary_endpoint(), _fallback_endpoint()
+    if main and backup and time.time() < _PRIMARY_SKIP_UNTIL:
+        return [backup, main]
+    return [e for e in (main, backup) if e]
+
+
+def _post(ep: dict, payload: dict) -> dict:
+    resp = httpx.post(f"{ep['base'].rstrip('/')}/chat/completions",
+                      headers={"Authorization": f"Bearer {ep['key']}"},
+                      json={**payload, "model": ep["model"]}, timeout=settings.llm_timeout_s)
+    resp.raise_for_status()
+    return resp.json()["choices"][0]["message"]
+
+
+def _describe(exc: Exception) -> tuple[int | None, str]:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code, (exc.response.text or "")[:300]
+    return None, f"{type(exc).__name__}: {exc}"[:300]
+
+
+def _note_failure(ep: dict, exc: Exception) -> None:
+    """Record a failed call. Only the main provider gets a skip window and an admin alert."""
+    global _PRIMARY_SKIP_UNTIL, _ALERTED_AT
+    code, detail = _describe(exc)
+    _log.warning("LLM %s (%s %s) failed: %s %s", ep["name"], ep["provider"], ep["model"], code, detail[:120])
+    if ep["name"] != "main":
+        return
+    hard = code is not None and code != 429 and code < 500
+    _PRIMARY_SKIP_UNTIL = time.time() + (_HARD_SKIP_S if hard else _SOFT_SKIP_S)
+    if hard and time.time() - _ALERTED_AT > _ALERT_EVERY_S:
+        _ALERTED_AT = time.time()
+        threading.Thread(target=_alert_admin, args=(ep, code, detail), daemon=True).start()
+
+
+def _alert_admin(ep: dict, code: int | None, detail: str) -> None:
+    """Email the admin that the main LLM is failing. Never includes the key. Never raises."""
+    try:
+        from .pipeline import outreach
+        to = settings.report_email or settings.outreach_contact_email
+        if not to:
+            return
+        now = ("Dost is answering with the backup model (" + settings.effective_fallback_model + ")."
+               if settings.llm_fallback_enabled else
+               "There is NO backup model configured, so Dost is showing plain search results. "
+               "Add LLM_FALLBACK_API_KEY (free Gemini key) to .env.")
+        body = (f"The main AI model for {settings.platform_name} is failing.\n\n"
+                f"Provider: {ep['provider']}\nModel: {ep['model']}\n"
+                f"HTTP status: {code}\nWhat it means: {_explain_http(code) if code else 'could not reach it'}\n"
+                f"Provider said: {detail}\n\n{now}\n\n"
+                "To diagnose on the server:\n"
+                "  docker compose -f docker-compose.prod.yml exec web python -m indo_usa_mcp.cli llm-check\n"
+                "If the model was retired, see https://console.groq.com/docs/deprecations and set LLM_MODEL "
+                "in .env (or update the preset in config.py).")
+        outreach.send_email(to, f"[{settings.platform_name}] AI model failing ({code or 'unreachable'})", body)
+    except Exception:
+        pass
+
+
 def _chat(messages: list[dict], use_tools: bool) -> dict:
-    payload: dict[str, Any] = {"model": settings.effective_llm_model, "messages": messages,
-                               "temperature": 0.3}
+    payload: dict[str, Any] = {"messages": messages, "temperature": 0.3}
     if use_tools:
         payload["tools"] = _TOOLS
         payload["tool_choice"] = "auto"
-    resp = httpx.post(
-        f"{settings.effective_llm_base_url.rstrip('/')}/chat/completions",
-        headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-        json=payload, timeout=settings.llm_timeout_s)
-    resp.raise_for_status()
-    return resp.json()["choices"][0]["message"]
+    last: Exception | None = None
+    for ep in _endpoints():
+        try:
+            return _post(ep, payload)
+        except Exception as exc:          # try the next endpoint; the caller degrades if all fail
+            _note_failure(ep, exc)
+            last = exc
+    raise last or RuntimeError("no LLM configured")
 
 
 def _llm_reply(messages: list[dict], geo: dict | None, filters: dict | None) -> dict:
@@ -550,25 +644,37 @@ def _grounded_reply(messages: list[dict], geo: dict | None, filters: dict | None
 
 # --------------------------------------------------------------- streaming (grounded, English only)
 def _chat_stream(messages: list[dict]):
-    """Yield content deltas from a streaming chat-completion. Blocking httpx — run in a worker."""
-    payload = {"model": settings.effective_llm_model, "messages": messages,
-               "temperature": 0.3, "stream": True}
-    with httpx.stream("POST", f"{settings.effective_llm_base_url.rstrip('/')}/chat/completions",
-                      headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-                      json=payload, timeout=settings.llm_timeout_s) as r:
-        r.raise_for_status()
-        for line in r.iter_lines():
-            if not line or not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            try:
-                delta = (json.loads(data).get("choices") or [{}])[0].get("delta", {}).get("content")
-            except Exception:
-                continue
-            if delta:
-                yield delta
+    """Yield content deltas from a streaming chat-completion. Blocking httpx — run in a worker.
+    Falls over to the backup LLM if the main one fails before sending anything."""
+    last: Exception | None = None
+    for ep in _endpoints():
+        started = False
+        try:
+            with httpx.stream("POST", f"{ep['base'].rstrip('/')}/chat/completions",
+                              headers={"Authorization": f"Bearer {ep['key']}"},
+                              json={"model": ep["model"], "messages": messages, "temperature": 0.3,
+                                    "stream": True}, timeout=settings.llm_timeout_s) as r:
+                r.raise_for_status()
+                for line in r.iter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        delta = (json.loads(data).get("choices") or [{}])[0].get("delta", {}).get("content")
+                    except Exception:
+                        continue
+                    if delta:
+                        started = True
+                        yield delta
+            return
+        except Exception as exc:
+            if started:                    # half an answer already shown -- don't splice another model
+                raise
+            _note_failure(ep, exc)
+            last = exc
+    raise last or RuntimeError("no LLM configured")
 
 
 def can_stream(filters: dict | None) -> bool:
@@ -962,18 +1068,31 @@ def diagnose() -> dict[str, Any]:
     hosted = info["base_url"].startswith("http") and "localhost" not in info["base_url"]
     if hosted and not key_set:
         info["hint"] = "LLM_API_KEY looks unset (still the default) — a hosted provider will reject calls."
-    try:
-        msg = _chat([{"role": "user", "content": "ping"}], use_tools=False)
-        info["status"] = "ok"
-        info["sample"] = (msg.get("content") or "")[:80]
-    except httpx.HTTPStatusError as exc:
-        info.update(status="error", http_status=exc.response.status_code,
-                    error=exc.response.text[:300], reason=_explain_http(exc.response.status_code))
-    except Exception as exc:
-        info.update(status="error", error=f"{type(exc).__name__}: {exc}",
-                    reason=(f"Could not reach the LLM at {info['base_url']} — check the VPS can "
-                            "egress there (DNS/firewall) and the URL is correct."))
+    info.update(_ping(_primary_endpoint()))
+    fb = _fallback_endpoint()
+    if fb:
+        info["backup"] = {"provider": fb["provider"], "base_url": fb["base"], "model": fb["model"],
+                          "api_key_set": True, **_ping(fb)}
+    else:
+        info["backup"] = {"status": "off", "reason": "No backup LLM. Set LLM_FALLBACK_API_KEY=<free Gemini key> "
+                          "(aistudio.google.com) in .env so Dost keeps answering if the main model fails."}
     return info
+
+
+def _ping(ep: dict | None) -> dict:
+    """One tiny call straight to this endpoint (no failover), with the exact failure reason."""
+    if not ep:
+        return {"status": "error", "reason": "not configured"}
+    try:
+        msg = _post(ep, {"messages": [{"role": "user", "content": "ping"}], "temperature": 0})
+        return {"status": "ok", "sample": (msg.get("content") or "")[:80]}
+    except httpx.HTTPStatusError as exc:
+        return {"status": "error", "http_status": exc.response.status_code,
+                "error": exc.response.text[:300], "reason": _explain_http(exc.response.status_code)}
+    except Exception as exc:
+        return {"status": "error", "error": f"{type(exc).__name__}: {exc}",
+                "reason": (f"Could not reach the LLM at {ep['base']} — check the VPS can "
+                           "egress there (DNS/firewall) and the URL is correct.")}
 
 
 # Local-intent words that benefit from a location; and a crude "did they name a place" check.

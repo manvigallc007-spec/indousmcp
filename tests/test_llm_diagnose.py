@@ -23,7 +23,7 @@ def test_diagnose_off_when_provider_search(monkeypatch):
 def test_diagnose_ok_on_successful_ping(monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "groq")
     monkeypatch.setattr(settings, "llm_api_key", "gsk_test_key")
-    monkeypatch.setattr(a, "_chat", lambda messages, use_tools: {"content": "pong"})
+    monkeypatch.setattr(a, "_post", lambda ep, payload: {"content": "pong"})
     out = a.diagnose()
     assert out["status"] == "ok" and out["sample"] == "pong"
     assert out["api_key_set"] is True and out["provider"] == "groq" and out["llm_active"] is True
@@ -33,7 +33,7 @@ def test_diagnose_reports_401_bad_key(monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "groq")
     monkeypatch.setattr(settings, "llm_base_url", "https://api.groq.com/openai/v1")  # order-independent
     monkeypatch.setattr(settings, "llm_api_key", "ollama")             # default -> treated as unset
-    monkeypatch.setattr(a, "_chat",
+    monkeypatch.setattr(a, "_post",
                         lambda *a_, **k: (_ for _ in ()).throw(_http_error(401, '{"error":"invalid key"}')))
     out = a.diagnose()
     assert out["status"] == "error" and out["http_status"] == 401
@@ -43,7 +43,7 @@ def test_diagnose_reports_401_bad_key(monkeypatch):
 def test_diagnose_reports_unreachable(monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "groq")
     monkeypatch.setattr(settings, "llm_api_key", "gsk_test_key")
-    monkeypatch.setattr(a, "_chat",
+    monkeypatch.setattr(a, "_post",
                         lambda *a_, **k: (_ for _ in ()).throw(httpx.ConnectError("dns fail")))
     out = a.diagnose()
     assert out["status"] == "error" and "egress" in out["reason"]

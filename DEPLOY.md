@@ -194,7 +194,8 @@ INDEXNOW_KEY=            # random 16-32 hex; serves /<key>.txt, pings Bing/Copil
 TELEGRAM_BOT_TOKEN=      # from @BotFather; enables the `telegram` bot service
 ```
 Generate an IndexNow key: `python -c "import secrets;print(secrets.token_hex(16))"`. Keep these (and
-the critical `LLM_PROVIDER=groq`+`LLM_API_KEY`, `EMBEDDING_PROVIDER=fastembed`, `SECRET_KEY`,
+the critical `LLM_PROVIDER=groq`+`LLM_API_KEY`, the backup `LLM_FALLBACK_API_KEY` (free Gemini key from
+aistudio.google.com — Dost switches to it automatically if Groq fails, and emails you), `EMBEDDING_PROVIDER=fastembed`, `SECRET_KEY`,
 `ADMIN_PASSWORD`, `SESSION_HTTPS_ONLY=true`, `REVIEW_AUTO_PUBLISH`) set before deploying.
 
 ```bash

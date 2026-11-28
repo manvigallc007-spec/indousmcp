@@ -25,7 +25,7 @@ _LLM_PRESETS: dict[str, dict] = {
              # replacement (free tier, tool calling). Check console.groq.com/docs/deprecations.
              "llm_model": "openai/gpt-oss-120b", "llm_use_tools": True},
     "gemini": {"llm_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-               "llm_model": "gemini-2.0-flash", "llm_use_tools": False},
+               "llm_model": "gemini-2.5-flash", "llm_use_tools": False},
 }
 
 
@@ -295,6 +295,31 @@ class Settings(BaseSettings):
     # is faster on a no-GPU VPS. A preset sets a sensible default; override here if needed.
     llm_use_tools: bool = True
     llm_timeout_s: int = 60
+    # Automatic BACKUP LLM. If the main provider fails (model retired, key revoked, outage, rate
+    # limit), the same request is retried here, and the admin is emailed about the main one.
+    # Blank key = no backup. Default backup is Google Gemini's free tier (key: aistudio.google.com).
+    #   LLM_FALLBACK_API_KEY=<free Gemini key>         (LLM_FALLBACK_PROVIDER defaults to gemini)
+    llm_fallback_provider: str = "gemini"
+    llm_fallback_api_key: str = ""
+    llm_fallback_model: str = ""          # blank = the provider preset's model
+    llm_fallback_base_url: str = ""       # blank = the provider preset's URL
+
+    @property
+    def _fallback_preset(self) -> dict:
+        return _LLM_PRESETS.get(self.llm_fallback_provider.strip().lower(), {})
+
+    @property
+    def effective_fallback_base_url(self) -> str:
+        return (self.llm_fallback_base_url or "").strip() or self._fallback_preset.get("llm_base_url", "")
+
+    @property
+    def effective_fallback_model(self) -> str:
+        return (self.llm_fallback_model or "").strip() or self._fallback_preset.get("llm_model", "")
+
+    @property
+    def llm_fallback_enabled(self) -> bool:
+        return bool((self.llm_fallback_api_key or "").strip() and self.effective_fallback_base_url
+                    and self.effective_fallback_model)
 
     @property
     def _llm_preset(self) -> dict:
