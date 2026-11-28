@@ -130,7 +130,7 @@ def price_label(d: dict) -> str:
 
 
 def ends_label(d: dict, today: datetime.date | None = None) -> str:
-    exp = d.get("expires_on")
+    exp = d.get("expires_on") or d.get("expires_at")     # a row, or a live()/live_offers() item
     if not exp:
         return ""
     if isinstance(exp, str):
@@ -250,11 +250,11 @@ _LIVE = ("is_live AND is_active AND (expires_on IS NULL OR expires_on >= CURRENT
          "AND (remaining IS NULL OR remaining > 0)")
 
 
-def outbound_url(claim_url: str) -> str:
+def outbound_url(claim_url: str, campaign: str = "deals") -> str:
     """Every coupon click goes to DealsBanana (claiming + the QR live there — we never host a coupon
-    page). Tagged so DealsBanana's analytics can attribute the referral."""
+    page). Tagged so DealsBanana's analytics can attribute the referral (campaign: deals | facebook)."""
     sep = "&" if "?" in claim_url else "?"
-    return f"{claim_url}{sep}utm_source=namasteamerica&utm_medium=referral&utm_campaign=deals"
+    return f"{claim_url}{sep}utm_source=namasteamerica&utm_medium=referral&utm_campaign={campaign}"
 
 
 def _offer(r: dict) -> dict:
@@ -264,6 +264,7 @@ def _offer(r: dict) -> dict:
     out_url = outbound_url(r["claim_url"])
     return {
         "title": r["title"], "body": r.get("body"), "kind": "offer", "source": r["source"], "partner": True,
+        "external_id": r["external_id"], "source_claim_url": r["claim_url"],
         "source_name": SOURCE_NAME, "url": out_url, "claim_url": out_url,
         "vertical": r.get("vertical"), "listing_id": r.get("listing_id"),
         "name": r.get("business_name"), "city": r.get("city"), "state": r.get("state"), "place": place,

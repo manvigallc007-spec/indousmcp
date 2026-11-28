@@ -217,6 +217,15 @@ class Settings(BaseSettings):
     # (/deals, homepage, listing pages, get_offers). Normally
     # https://dealsbanana.com/api/v1/feeds/coupons.json . Blank = the agent idles.
     dealsbanana_feed_url: str = ""
+    # Automated social posts (social.py, `social_poster` agent): 4 a day to the Facebook Page.
+    # FACEBOOK_PAGE_TOKEN is a SECRET (.env only). Blank page id/token = posts are recorded as drafts
+    # (previewable at /admin/social) and nothing is published. SOCIAL_POSTING_ENABLED=false = off switch.
+    facebook_page_id: str = ""
+    facebook_page_token: str = ""
+    facebook_graph_version: str = "v21.0"
+    social_posting_enabled: bool = True
+    social_timezone: str = "America/Chicago"
+    social_post_times: str = "morning=08:00,deal=12:00,spotlight=16:00,evening=19:30"
 
     # Payments (Stripe) — optional. Blank secret key = payments disabled (manual featuring).
     stripe_secret_key: str = ""

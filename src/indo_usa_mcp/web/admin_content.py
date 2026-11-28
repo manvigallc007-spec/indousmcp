@@ -287,7 +287,93 @@ async def knowledge_action(request: Request) -> HTMLResponse:
     return RedirectResponse(f"/admin/knowledge/{doc_id}", status_code=303)
 
 
+# ------------------------------------------------------------------------------ social posts
+_STATUS_STYLE = {"posted": "color:var(--ok)", "failed": "color:var(--err)", "draft": "color:var(--muted)",
+                 "skipped": "color:var(--muted)", "pending": "color:var(--muted)"}
+
+
+def _post_block(message: str | None, link: str | None) -> str:
+    if not message:
+        return "<span class='muted'>(nothing to post: this slot will be skipped)</span>"
+    ln = (f"<div style='margin-top:4px'>→ <a href='{esc(link)}' target='_blank' rel='noopener'>"
+          f"{esc(link)}</a></div>") if link else ""
+    return (f"<div style='white-space:pre-wrap;background:var(--panel-2);border:1px solid var(--line);"
+            f"border-radius:8px;padding:8px 10px;max-width:640px'>{esc(message)}</div>{ln}")
+
+
+def social_page(request: Request) -> HTMLResponse:
+    from .. import social
+    from ..config import settings
+    if (r := require_admin(request)):
+        return r
+    banner = ""
+    if not settings.social_posting_enabled:
+        banner = ("<p class='err'>Posting is OFF (SOCIAL_POSTING_ENABLED=false): nothing is published "
+                  "or drafted.</p>")
+    elif not social.facebook_configured():
+        banner = ("<p class='err'>Facebook is not connected yet: posts are saved as <b>drafts</b> and "
+                  "nothing is published. Set FACEBOOK_PAGE_ID and FACEBOOK_PAGE_TOKEN (see DEPLOY.md).</p>")
+    times = social.slot_times()
+    rows = social.today_rows()
+    today = social.local_now()
+    blocks = ""
+    for slot in social.SLOTS:
+        row = rows.get(slot)
+        status = row["status"] if row else "upcoming"
+        if row and row.get("message"):
+            content = _post_block(row["message"], row.get("link"))
+        else:
+            post = social.compose(slot, today.date())
+            content = ("<div class='muted' style='font-size:12px'>Preview:</div>"
+                       + _post_block(post and post["message"], post and post.get("link")))
+        extra = ""
+        if row and row.get("error"):
+            extra += f" <span class='muted'>· {esc(row['error'])}</span>"
+        if row and (u := social.post_url(social.PLATFORM, row.get("external_id"))):
+            extra += f" · <a href='{esc(u)}' target='_blank' rel='noopener'>view on Facebook</a>"
+        buttons = ""
+        if status not in ("posted", "pending"):
+            buttons = (f"<form method='post' action='/admin/social/action' class='inline'>"
+                       f"<input type='hidden' name='slot' value='{slot}'>"
+                       f"<button name='op' value='post' class='btn'>Post now</button> "
+                       + (f"<button name='op' value='skip' class='btn gray'>Skip today</button>"
+                          if status != "skipped" else "")
+                       + "</form>")
+        blocks += (f"<h3>{esc(social.SLOT_LABELS[slot])} · {times[slot].strftime('%I:%M %p').lstrip('0')} "
+                   f"<span style='{_STATUS_STYLE.get(status, '')};font-size:14px'>{esc(status)}</span>"
+                   f"{extra}</h3>{content}<p>{buttons}</p>")
+    hist = "".join(
+        f"<tr><td>{esc(x['post_date'])}</td><td>{esc(social.SLOT_LABELS.get(x['slot'], x['slot']))}</td>"
+        f"<td style='{_STATUS_STYLE.get(x['status'], '')}'>{esc(x['status'])}</td>"
+        f"<td>{esc((x.get('message') or x.get('error') or '')[:90])}</td>"
+        f"<td>" + (f"<a href='{esc(u)}' target='_blank' rel='noopener'>post</a>"
+                   if (u := social.post_url(x['platform'], x.get('external_id'))) else "") + "</td></tr>"
+        for x in social.recent(30))
+    body = (f"{banner}<p class='muted'>Four automatic posts a day to the Facebook Page, built only from "
+            f"site data. Times are {esc(social.tz().key)}; it's now "
+            f"{today.strftime('%a %b %d, %I:%M %p')}.</p>{blocks}"
+            f"<h3>Recent</h3><table><tr><th>Date</th><th>Slot</th><th>Status</th><th>Post</th><th></th></tr>"
+            f"{hist}</table>")
+    return admin_page("Social posts", body, active="Social")
+
+
+async def social_action(request: Request) -> HTMLResponse:
+    from .. import social
+    if (r := require_admin(request)):
+        return r
+    form = await request.form()
+    slot, op = form.get("slot"), form.get("op")
+    if slot in social.SLOTS:
+        if op == "post":
+            social.post_now(slot)
+        elif op == "skip":
+            social.skip(slot)
+    return RedirectResponse("/admin/social", status_code=303)
+
+
 routes = [
+    Route("/admin/social", social_page, methods=["GET"]),
+    Route("/admin/social/action", social_action, methods=["POST"]),
     Route("/admin/movies", movies_list, methods=["GET"]),
     Route("/admin/movies/{id:int}", movies_detail, methods=["GET"]),
     Route("/admin/movies/{id:int}", movies_edit, methods=["POST"]),

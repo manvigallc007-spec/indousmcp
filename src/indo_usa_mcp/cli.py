@@ -238,6 +238,21 @@ def cmd_deals_refresh(args: argparse.Namespace) -> None:
     _print(deals.refresh())
 
 
+def cmd_social_preview(args: argparse.Namespace) -> None:
+    from . import social
+    times = social.slot_times()
+    print(f"Facebook connected: {social.facebook_configured()} · posting enabled: "
+          f"{social.settings.social_posting_enabled} · zone: {social.tz().key}\n")
+    for slot, post in social.preview().items():
+        print(f"=== {social.SLOT_LABELS[slot]} ({times[slot].strftime('%H:%M')}) ===")
+        print(post["message"] + f"\n-> {post.get('link')}\n" if post else "(nothing to post: slot skipped)\n")
+
+
+def cmd_social_run(args: argparse.Namespace) -> None:
+    from . import social
+    _print(social.run_due())
+
+
 def cmd_llm_check(args: argparse.Namespace) -> None:
     from . import assistant
     _print(assistant.diagnose())
@@ -749,6 +764,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("deals-refresh",
                    help="Import live DealsBanana coupons now (needs DEALSBANANA_FEED_URL)"
                    ).set_defaults(func=cmd_deals_refresh)
+
+    sub.add_parser("social-preview",
+                   help="Show today's 4 social posts as they'd go out (publishes nothing)"
+                   ).set_defaults(func=cmd_social_preview)
+    sub.add_parser("social-run",
+                   help="Post any social slot that is due now (what the social_poster agent does)"
+                   ).set_defaults(func=cmd_social_run)
 
     sub.add_parser("consulates-seed",
                    help="Seed Indian consulates + embassy (services vertical, deduped)"

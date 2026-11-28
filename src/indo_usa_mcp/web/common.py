@@ -311,7 +311,7 @@ _ADMIN_NAV = [
                   ("Geography", "/admin/geo/restaurants"), ("Quality", "/admin/quality/restaurants"),
                   ("Moderation", "/admin/moderation")]),
     ("Content", [("Movies", "/admin/movies"), ("Employers", "/admin/employers"),
-                 ("Knowledge", "/admin/knowledge")]),
+                 ("Knowledge", "/admin/knowledge"), ("Social", "/admin/social")]),
     ("Inbox", [("Messages", "/admin/messages"), ("Submissions", "/admin/submissions"),
                ("Photos", "/admin/photos"), ("Reviews", "/admin/reviews"), ("Q&A", "/admin/qa"), ("Approvals", "/admin/approvals"),
                ("Feedback", "/admin/feedback"), ("Claims", "/admin/claims")]),

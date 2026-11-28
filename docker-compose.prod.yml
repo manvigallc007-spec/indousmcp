@@ -59,6 +59,12 @@ services:
       TMDB_API_KEY: ${TMDB_API_KEY:-}      # Indian-movies-in-theaters vertical (free TMDB key)
       # DealsBanana coupon feed, imported hourly (https://dealsbanana.com/api/v1/feeds/coupons.json).
       DEALSBANANA_FEED_URL: ${DEALSBANANA_FEED_URL:-}
+      # Automated Facebook Page posts (social_poster agent). Blank id/token = drafts only.
+      FACEBOOK_PAGE_ID: ${FACEBOOK_PAGE_ID:-}
+      FACEBOOK_PAGE_TOKEN: ${FACEBOOK_PAGE_TOKEN:-}
+      SOCIAL_POSTING_ENABLED: ${SOCIAL_POSTING_ENABLED:-true}
+      SOCIAL_TIMEZONE: ${SOCIAL_TIMEZONE:-America/Chicago}
+      SOCIAL_POST_TIMES: ${SOCIAL_POST_TIMES:-morning=08:00,deal=12:00,spotlight=16:00,evening=19:30}
       # caterbid.co import (operator's own data, same VPS). Blank = disabled. CATERBID_QUERY blank
       # = use the built-in default SELECT; set it only if caterbid's schema differs (see config.py).
       CATERBID_DATABASE_URL: ${CATERBID_DATABASE_URL:-}
@@ -163,6 +169,12 @@ services:
       PLATFORM_NAME: ${PLATFORM_NAME:-Namaste America}
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-https://namasteamerica.us}
       INDEXNOW_KEY: ${INDEXNOW_KEY:-}      # serves /<key>.txt for IndexNow verification
+      # Facebook posting: the admin's "Post now" button at /admin/social publishes from this service.
+      FACEBOOK_PAGE_ID: ${FACEBOOK_PAGE_ID:-}
+      FACEBOOK_PAGE_TOKEN: ${FACEBOOK_PAGE_TOKEN:-}
+      SOCIAL_POSTING_ENABLED: ${SOCIAL_POSTING_ENABLED:-true}
+      SOCIAL_TIMEZONE: ${SOCIAL_TIMEZONE:-America/Chicago}
+      SOCIAL_POST_TIMES: ${SOCIAL_POST_TIMES:-morning=08:00,deal=12:00,spotlight=16:00,evening=19:30}
       # Human chatbot (/chat). Default = free no-LLM semantic search ($0). For a real bot pick a
       # preset and add a key: LLM_PROVIDER=groq + LLM_API_KEY=<free Groq key> (fast, free), or
       # LLM_PROVIDER=ollama (self-hosted via the `llm` profile below, $0 but slow on CPU), or

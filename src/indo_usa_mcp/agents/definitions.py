@@ -964,6 +964,18 @@ class DealsBananaAgent(Agent):
         return deals.refresh()
 
 
+class SocialPosterAgent(Agent):
+    name = "social_poster"
+    description = ("Posts 4 times a day to the Namaste America Facebook Page (morning briefing, deal of "
+                   "the day, spotlight, evening events/movies/Q&A), built only from real site data. "
+                   "Drafts only until FACEBOOK_PAGE_TOKEN is set; SOCIAL_POSTING_ENABLED=false stops it.")
+    default_interval_s = 600   # checks every 10 min; each slot posts once, within 2h of its time
+
+    def run(self, **params: Any) -> dict[str, Any]:
+        from .. import social
+        return social.run_due()
+
+
 class LlmEnrichmentAgent(Agent):
     name = "llm_enrichment"
     description = ("Writes grounded LLM descriptions + review summaries for listings that lack them "
@@ -1260,6 +1272,7 @@ ALL_AGENTS = [
     MonitoringAgent(),
     MoviesAgent(),
     DealsBananaAgent(),
+    SocialPosterAgent(),
     LlmEnrichmentAgent(),
     CurationAgent(),
     GeoBackfillAgent(),

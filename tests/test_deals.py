@@ -57,6 +57,8 @@ def test_labels():
     assert deals.ends_label({"expires_on": "2026-11-28"}, today) == "Ends today"
     assert deals.ends_label({"expires_on": "2026-11-29"}, today) == "Ends tomorrow"
     assert deals.ends_label({"expires_on": "2026-12-02"}, today) == "Ends Dec 2"
+    # live()/live_offers() items carry the date as expires_at -- the label must read that too
+    assert deals.ends_label({"expires_at": "2026-12-02"}, today) == "Ends Dec 2"
 
 
 def test_outbound_url_always_dealsbanana():

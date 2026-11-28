@@ -226,6 +226,45 @@ docker compose -f docker-compose.prod.yml stop
 docker compose -f docker-compose.prod.yml up -d
 ```
 
+## Facebook posting (4 automatic posts a day)
+
+The `social_poster` agent posts to the Facebook Page at 8:00 AM, 12:00 PM, 4:00 PM and 7:30 PM
+Central: a morning briefing, a DealsBanana deal of the day, a spotlight, and an evening post (events,
+movies or a community question). Until it's connected, it only saves drafts, which you can see at
+`/admin/social`. Graph API posting to your own Page is free.
+
+**One-time setup (about 15 minutes):**
+1. Go to developers.facebook.com → **My Apps → Create App** → choose **Other**, then **Business**. The
+   app can stay in development mode: posting to a Page you manage doesn't need Meta's App Review.
+2. Open **Tools → Graph API Explorer**, pick your app, and under **Permissions** add
+   `pages_show_list`, `pages_read_engagement` and `pages_manage_posts`. Click **Generate Access
+   Token** and approve access to the Namaste America Page.
+3. Make the token long-lived: open **Tools → Access Token Debugger**, paste the token, click
+   **Extend Access Token**, and copy the new one.
+4. Back in the Graph API Explorer, paste the long-lived token and run `GET /me/accounts`. Copy the
+   Namaste America Page's `id` and `access_token`. A Page token obtained this way doesn't expire.
+5. Add both to `/opt/diaspora/.env` (keep the token secret):
+   ```
+   FACEBOOK_PAGE_ID=1234567890
+   FACEBOOK_PAGE_TOKEN=EAAB...
+   ```
+   Make sure `PUBLIC_WEB_URL=https://namasteamerica.us` is in `.env` too: the worker refuses to publish
+   a link that points at localhost.
+6. Apply it: `docker compose -f docker-compose.prod.yml up -d` (no rebuild needed for a `.env` change).
+
+**Check it:**
+```bash
+docker compose -f docker-compose.prod.yml exec worker python -m indo_usa_mcp.cli social-preview
+```
+Then open `/admin/social` and press **Post now** on one slot to see it on the Page.
+
+**Day to day:** `/admin/social` shows today's 4 slots, what went out (with a link to each Facebook
+post), and **Post now** / **Skip today** buttons. To stop all posting, set
+`SOCIAL_POSTING_ENABLED=false` in `.env` and run `up -d`. To change the times, set e.g.
+`SOCIAL_POST_TIMES=morning=07:30,deal=11:30,spotlight=16:00,evening=19:00`.
+If posts start failing with a token error (for example after you change your Facebook password),
+repeat steps 2-5.
+
 ## Connecting an MCP client
 
 Point your MCP client at the streamable-HTTP endpoint:
