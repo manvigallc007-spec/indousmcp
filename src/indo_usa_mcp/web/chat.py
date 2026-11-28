@@ -18,7 +18,7 @@ from .. import assistant, flyer, verticals
 from . import homeportal, i18n, mapview
 from ..config import settings
 from .auth import portal_email
-from .common import NAV_ITEMS, analytics_tag, partner_bar, tabbar_html
+from .common import NAV_ITEMS, analytics_tag, tabbar_html
 from .theme import head_tags, skip_link, theme_toggle
 
 # --- tiny in-memory per-IP rate limiter (abuse guard; LLM calls cost CPU or money) ---
@@ -269,7 +269,6 @@ __PORTALCSS__
  </div>
 </header>
 __SKIPLINK__
-__PARTNERBAR__
 <main id="log"><div class="wrap" id="thread" aria-live="polite" aria-atomic="false">
  <section id="welcome" class="welcome">
   <div class="herocard">
@@ -845,7 +844,7 @@ def chat_page(request: Request) -> HTMLResponse:
         "__PTAG__": html.escape(settings.platform_tagline),
         "__AMEAN__": html.escape(settings.assistant_meaning),
         "__CHIPS__": chips, "__FESTIVAL__": festival_html, "__FLYERBTN__": flyerbtn_html,
-        "__PARTNERBAR__": partner_bar(), "__OGURL__": html.escape(og_url),
+        "__OGURL__": html.escape(og_url),
         "__OGIMG__": html.escape(og_img), "__OGDESC__": html.escape(og_desc),
         "__JSONLD__": jsonld,
         "__ICONS__": json.dumps(_CAT_ICON, ensure_ascii=False),

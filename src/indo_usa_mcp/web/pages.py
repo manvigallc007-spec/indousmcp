@@ -18,7 +18,7 @@ from .. import inbox
 from ..config import settings
 from . import i18n, seo
 from .auth import verify_captcha
-from .common import NAV_CSS, nav_html, partner_bar, tabbar_html
+from .common import NAV_CSS, nav_html, tabbar_html
 from .common import captcha_field
 from .theme import head_tags, skip_link
 
@@ -126,7 +126,6 @@ footer a{{color:var(--accent)}} .flinks{{margin-bottom:8px}} .attr{{margin:6px 0
 </style></head><body>
 {skip_link()}
 {nav_html()}
-{partner_bar()}
 <div class="pgwrap"><main id="main">{body}</main>
 {footer_html()}</div>
 {tabbar_html()}</body></html>"""

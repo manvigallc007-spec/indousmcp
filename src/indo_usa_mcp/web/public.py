@@ -23,7 +23,7 @@ from ..pipeline import compliance, ingest, outreach
 from . import i18n
 from .auth import verify_captcha
 from .landing import CATEGORY_CSS, category_grid
-from .common import (NAV_CSS, _page, captcha_field, esc as _esc, nav_html, partner_bar,
+from .common import (NAV_CSS, _page, captcha_field, esc as _esc, nav_html,
                      state_select, tabbar_html)
 
 # Text fields shown on the owner edit form (label, restaurant field).
@@ -270,7 +270,6 @@ footer{text-align:center;color:var(--faint);font-size:14px;padding:22px 20px 48p
 </style></head><body>
 __SKIPLINK__
 __NAV__
-__PARTNERBAR__
 <main id="main">
  <section class="hero">
   <h1>Find Indian America with __ANAME__</h1>
@@ -314,7 +313,6 @@ def home(request: Request) -> HTMLResponse:
         "__NAV__": nav_html(), "__NAVCSS__": NAV_CSS, "__THEMEHEAD__": head_tags(),
         "__SKIPLINK__": skip_link(), "__TABBAR__": tabbar_html("/explore"),
         "__LANG__": i18n.html_lang(),
-        "__PARTNERBAR__": partner_bar(),
         # Self-reference /explore (its OWN url) -- not "/" (the chatbot homepage). They're different
         # pages with different content; pointing this page's canonical/og:url at a different page's
         # URL is what caused Search Console's "Duplicate without user-selected canonical" (no

@@ -21,7 +21,7 @@ from .. import db, hours, tags as tagsmod, verticals
 from ..config import settings
 from . import i18n, mapview, seo, staticmap
 from .chat import _CAT_BLURB, _CAT_COLOR, _CAT_ICON
-from .common import NAV_CSS, analytics_tag, nav_html, partner_bar, share_html, tabbar_html
+from .common import NAV_CSS, analytics_tag, nav_html, share_html, tabbar_html
 from .theme import head_tags, skip_link
 
 # Interpolated into this module's CSS only (never into an SVG presentation attribute), so it
@@ -237,7 +237,6 @@ def _page(title: str, desc: str, body: str, jsonld: str = "", status: int = 200,
 </style></head><body>
 {skip_link()}
 {nav_html(active)}
-{partner_bar()}
 <main id="main">{body}</main>
 {tabbar_html(active)}</body></html>"""
     return HTMLResponse(doc, status_code=status)
