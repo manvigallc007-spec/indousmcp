@@ -214,6 +214,9 @@ def refresh() -> dict[str, Any]:
         # An empty/unparseable feed is far likelier a partner-side glitch than every coupon ending at
         # once; keep the current set (each still drops off on its own expiry date).
         return {"fetched": 0, "matched": 0, "retired": 0, "kept": "empty_feed"}
+    known = {r["external_id"] for r in db.query(
+        "SELECT external_id FROM partner_deals WHERE source = %s AND is_live", (SOURCE,))}
+    new_cities = {r["city"] for r in rows if r["external_id"] not in known and r["city"]}
     matched = 0
     for row in rows:
         m = match_listing(row["business_name"], row["city"], row["state"])
@@ -224,7 +227,22 @@ def refresh() -> dict[str, Any]:
         "UPDATE partner_deals SET is_live = false, updated_at = now() "
         "WHERE source = %s AND is_live AND NOT (external_id = ANY(%s)) RETURNING id",
         (SOURCE, [r["external_id"] for r in rows]))
-    return {"fetched": len(rows), "matched": matched, "retired": len(retired)}
+    pinged = _ping_new(new_cities) if (new_cities or retired) else 0
+    return {"fetched": len(rows), "matched": matched, "retired": len(retired), "pinged": pinged}
+
+
+def _ping_new(cities: set[str]) -> int:
+    """Tell IndexNow engines (Bing / Copilot / Yandex) the deals pages changed. Google reads the
+    sitemap instead. No-op without INDEXNOW_KEY; never raises."""
+    try:
+        from urllib.parse import quote
+
+        from . import indexnow
+        base = settings.public_web_url.rstrip("/")
+        urls = [f"{base}/deals"] + [f"{base}/deals?city={quote(c)}" for c in sorted(cities)]
+        return int(indexnow.submit(urls).get("submitted") or 0)
+    except Exception:
+        return 0
 
 
 # ----------------------------------------------------------------------------------- reads

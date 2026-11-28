@@ -188,6 +188,32 @@ def test_deals_page_and_chat_link_to_dealsbanana(monkeypatch):
         _cleanup()
 
 
+def test_deals_in_header_and_mobile_sheet_in_every_language():
+    from indo_usa_mcp.web import app
+    from indo_usa_mcp.web.common import nav_items
+    assert ("/deals", "🎟 Deals") in nav_items("en") or any(h == "/deals" for h, _ in nav_items("en"))
+    assert any(h == "/deals" and "डील्स" in lbl for h, lbl in nav_items("hi"))
+    assert any(h == "/deals" and "డీల్స్" in lbl for h, lbl in nav_items("te"))
+    for path in ("/", "/browse", "/about", "/deals"):
+        assert "href='/deals'" in TestClient(app).get(path).text, path
+
+
+def test_refresh_pings_indexnow_only_for_new_deals(monkeypatch):
+    _cleanup()
+    sent = []
+    import indo_usa_mcp.indexnow as indexnow
+    monkeypatch.setattr(indexnow, "submit", lambda urls: sent.append(list(urls)) or {"submitted": len(urls)})
+    monkeypatch.setattr(deals.settings, "dealsbanana_feed_url", "https://dealsbanana.com/feed.json")
+    monkeypatch.setattr(deals, "fetch_feed", lambda url: [_item()])
+    try:
+        assert deals.refresh()["pinged"] == 2                    # /deals + /deals?city=Irving
+        assert sent[0][0].endswith("/deals") and sent[0][1].endswith("/deals?city=Irving")
+        assert deals.refresh()["pinged"] == 0                    # nothing new -> no ping
+        assert len(sent) == 1
+    finally:
+        _cleanup()
+
+
 def test_deals_page_empty(monkeypatch):
     monkeypatch.setattr(owner_content, "live_offers", lambda **k: [])
     from indo_usa_mcp.web import app

@@ -91,6 +91,7 @@ NAV_ITEMS_I18N: list[tuple[str, str, str]] = [
     ("/today", "☀", "nav_today"),
     ("/articles", "📰", "nav_news"),
     ("/events", "📅", "nav_events"),
+    ("/deals", "🎟", "nav_deals"),
     ("/browse", "", "nav_browse"),
     ("/questions", "💬", "nav_qa"),
     ("/insights", "📊", "nav_insights"),
@@ -113,7 +114,7 @@ def nav_items(lang_code: str | None = None) -> list[tuple[str, str]]:
 NAV_ITEMS: list[tuple[str, str]] = [
     (href, (f"{icon} " if icon else "") + {
         "nav_home": "Home", "nav_today": "Today", "nav_news": "News", "nav_events": "Events",
-        "nav_browse": "Browse", "nav_qa": "Q&A", "nav_insights": "Insights",
+        "nav_deals": "Deals", "nav_browse": "Browse", "nav_qa": "Q&A", "nav_insights": "Insights",
         "nav_search": "Search", "nav_saved": "Saved", "nav_list_business": "List your business",
     }[key]) for href, icon, key in NAV_ITEMS_I18N
 ] + [("/chat", "Ask Dost")]

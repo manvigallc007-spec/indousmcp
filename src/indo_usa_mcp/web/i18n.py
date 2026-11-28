@@ -37,6 +37,7 @@ _T: dict[str, dict[str, str]] = {
     "nav_today": {"en": "Today", "hi": "आज", "te": "ఈరోజు"},
     "nav_news": {"en": "News", "hi": "समाचार", "te": "వార్తలు"},
     "nav_events": {"en": "Events", "hi": "कार्यक्रम", "te": "కార్యక్రమాలు"},
+    "nav_deals": {"en": "Deals", "hi": "डील्स", "te": "డీల్స్"},
     "nav_browse": {"en": "Browse", "hi": "ब्राउज़ करें", "te": "బ్రౌజ్ చేయండి"},
     "nav_qa": {"en": "Q&A", "hi": "प्रश्न-उत्तर", "te": "ప్రశ్న-జవాబు"},
     "nav_insights": {"en": "Insights", "hi": "आंकड़े", "te": "విశ్లేషణలు"},
