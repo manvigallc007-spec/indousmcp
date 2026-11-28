@@ -15,7 +15,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, St
 from starlette.routing import Route
 
 from .. import assistant, flyer, verticals
-from . import home, i18n, images, mapview, shell
+from . import i18n, icons, images, mapview, shell
 from ..config import settings
 from .auth import portal_email
 from .common import analytics_tag, tabbar_html
@@ -36,14 +36,77 @@ def _rate_ok(ip: str) -> bool:
     return True
 
 
-_SUGGESTIONS = [
-    "Biryani near me",
-    "Indian catering for a party",
-    "Vegetarian South Indian near me",
-    "Sweets shop for Diwali in Edison NJ",
-    "Hindu temple in the Bay Area",
-    "Bharatanatyam dance class",
+# The question library under the chat box (ChatGPT-style topic pills -> ready-to-ask questions).
+# Every question is answered by a dedicated handler or the live directory, so none dead-ends.
+QUESTION_TOPICS: list[tuple[str, str, str, list[tuple[str, str]]]] = [
+    ("food", "🍛", "Food", [
+        ("🍛", "Best biryani near me"),
+        ("🥗", "Vegetarian South Indian restaurants open now"),
+        ("🛒", "Indian grocery store near me"),
+        ("🍬", "Sweets shop for Diwali in Edison NJ"),
+        ("🎉", "Indian catering for a party of 50"),
+        ("🥘", "Dosa and idli in Dallas"),
+        ("🍜", "Indo-Chinese restaurant in Chicago"),
+        ("🍲", "Punjabi dhaba-style food in Houston"),
+    ]),
+    ("faith", "🛕", "Temples & festivals", [
+        ("🛕", "Hindu temple near me"),
+        ("🪔", "When is Diwali this year?"),
+        ("📿", "What is today's tithi?"),
+        ("🙏", "Gurudwara in the Bay Area"),
+        ("🐘", "Ganesh Chaturthi celebrations near me"),
+        ("🕉️", "Jain temple in New Jersey"),
+        ("📅", "What's happening today?"),
+    ]),
+    ("events", "🎉", "Events & movies", [
+        ("🎉", "Indian events this weekend"),
+        ("💃", "Garba and dandiya near me"),
+        ("🎬", "Telugu movies playing near me"),
+        ("🎞️", "Bollywood movies in theaters now"),
+        ("🎤", "Indian concerts this month"),
+        ("🩰", "Bharatanatyam dance class for kids"),
+        ("🧘", "Yoga classes near me"),
+    ]),
+    ("services", "🩺", "Doctors & services", [
+        ("🩺", "Telugu-speaking doctor near me"),
+        ("🦷", "Hindi-speaking dentist in New Jersey"),
+        ("⚖️", "Immigration lawyer in Houston"),
+        ("🧾", "Indian CPA for taxes near me"),
+        ("🏡", "Desi realtor in Atlanta"),
+        ("💇", "Eyebrow threading salon open now"),
+        ("🌿", "Bridal mehndi artist near me"),
+        ("👗", "Saree and lehenga shops near me"),
+    ]),
+    ("visas", "💼", "Jobs & visas", [
+        ("💼", "Companies that sponsor H-1B in Texas"),
+        ("📰", "Latest H-1B news"),
+        ("🛂", "Difference between H-1B and L-1"),
+        ("🎓", "Community questions about OPT"),
+        ("🇮🇳", "How do I renew my Indian passport in the US?"),
+        ("🪪", "How do I get an OCI card?"),
+    ]),
+    ("news", "📰", "News & deals", [
+        ("📰", "Latest Indian-American news"),
+        ("🎟️", "Deals at Indian restaurants near me"),
+        ("💬", "Trending community questions"),
+        ("✨", "New Indian businesses near me"),
+        ("🏆", "Top-rated Indian restaurants in New York"),
+    ]),
 ]
+_SUGGESTIONS = [q for _k, _i, _l, qs in QUESTION_TOPICS for _e, q in qs]
+
+
+def _question_library() -> tuple[str, str]:
+    """(tab pills, question lists) for the chat's question library; first topic open."""
+    tabs, lists = "", ""
+    for n, (key, ic, label, qs) in enumerate(QUESTION_TOPICS):
+        tabs += (f"<button type='button' class='qtab' role='tab' aria-controls='ql-{key}' "
+                 f"aria-selected='{'true' if n == 0 else 'false'}' onclick='qtab(this)'>{ic} {html.escape(label)}</button>")
+        lists += (f"<div class='qlist' id='ql-{key}' role='tabpanel'{'' if n == 0 else ' hidden'}>"
+                  + "".join(f"<button type='button' class='qbtn chip' onclick='askQ(this)'><span class='qi'>{e}</span>"
+                            f"<span>{html.escape(q)}</span></button>" for e, q in qs)
+                  + "</div>")
+    return tabs, lists
 
 # Per-category icon + accent colour for the result cards.
 _CAT_ICON = {"restaurants": "🍛", "temples": "🛕", "groceries": "🛒", "professionals": "🩺",
@@ -170,7 +233,6 @@ __SHELLCSS__
 .herocard.has-photo .hero-avatar{background:rgba(255,255,255,.18);backdrop-filter:blur(4px);box-shadow:none}
 .cstrips{width:min(1140px,94vw);position:relative;left:50%;transform:translateX(-50%);text-align:left;margin-top:30px;
  border-top:1px solid var(--line);padding-top:6px}
-__STRIPCSS__
 .disclaimer-note{background:var(--warn-tint);border:1px solid var(--warm-line);border-radius:12px;color:var(--warn) !important;
  font-size:13.5px !important;line-height:1.5;padding:10px 14px;margin:0 auto 20px !important;max-width:560px}
 .chips{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
@@ -269,35 +331,83 @@ __STRIPCSS__
 .cmp td:first-child{font-weight:700;color:var(--ink)}
 .cmp .y{color:var(--ok);font-weight:600}.cmp .n{color:var(--muted)}
 .ansmap{margin-top:12px}
-</style></head><body>
+/* ---- chat-first layout (ChatGPT / Claude style) -------------------------------------------- */
+#log{position:relative}
+.wrap{max-width:880px}
+.welcome{max-width:720px;margin:0 auto;padding:0 20px;text-align:center}
+.wl-logo{width:60px;height:60px;border-radius:16px;display:block;margin:0 auto 16px;box-shadow:0 8px 24px var(--ring)}
+.welcome h1{font-size:32px;font-weight:750;letter-spacing:-.02em;margin:0 0 8px}
+.welcome .heroSub{color:var(--muted);font-size:16.5px;margin:0 0 6px}
+/* empty state: greeting + composer + questions, centred on the screen */
+body.empty #log{flex:0 0 auto;overflow:visible;margin-top:auto;padding-bottom:6px}
+body.empty .wrap{padding-top:10px}
+.composer{order:2;border-top:0;background:var(--bg);padding:6px 18px 12px}
+.below{order:1;display:none;min-height:0;overflow-y:auto}
+body.empty .below{display:block;order:3;margin-bottom:auto}
+.below.open{display:block;max-height:46vh;border-top:1px solid var(--line);background:var(--panel)}
+.below-in{max-width:880px;margin:0 auto;padding:6px 18px 16px}
+.composer-inner{max-width:880px;flex-direction:column;align-items:stretch;gap:4px;border-radius:26px;
+ padding:10px 10px 8px 18px;box-shadow:0 4px 22px rgba(16,24,40,.08)}
+body.empty .composer-inner{box-shadow:0 8px 34px rgba(16,24,40,.12)}
+#q{font-size:17px;padding:6px 0;min-height:30px}
+.ctools{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+.ct-gap{flex:1}
+.ctools .langsel,.ctools .iconbtn,.tbtn{height:38px;border-radius:999px;font-size:13.5px}
+.tbtn{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--line);color:var(--ink-2);
+ padding:0 13px;font-weight:600;cursor:pointer;transition:.15s}
+.tbtn:hover,.tbtn.on{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-tint)}
+.ctools .micbtn{width:40px;height:40px;border-radius:999px;font-size:17px}
+.ctools #flyerbtn{width:38px;height:38px;border-radius:999px;font-size:16px}
+.voicebtn{height:42px;border-radius:999px;background:var(--accent-fill);border-color:var(--accent-fill);color:var(--on-accent);padding:0 18px}
+.voicebtn:hover{filter:brightness(.93)}
+.send{width:42px;height:42px;border-radius:999px}
+.hint{max-width:880px;font-size:12px;margin-top:7px}
+body.empty .hint{display:none}
+/* the question library */
+.today{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:6px 0 12px}
+.today .chip{background:var(--warm-tint);border-color:var(--warm-1);color:var(--brand-ink);font-weight:600;white-space:nowrap}
+.qtabs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:8px 0 12px}
+.qtab{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--line);color:var(--ink-2);
+ border-radius:999px;padding:8px 15px;font-size:14px;font-weight:600;cursor:pointer;transition:.15s}
+.qtab:hover{border-color:var(--line-2);color:var(--ink)}
+.qtab[aria-selected=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.qlist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.qlist[hidden]{display:none}
+.qbtn{display:flex;align-items:center;gap:10px;text-align:left;background:var(--panel);border:1px solid var(--line);
+ border-radius:14px;padding:12px 14px;font:inherit;font-size:15px;color:var(--ink);cursor:pointer;transition:.15s;min-height:48px}
+.qbtn:hover{border-color:var(--brand);background:var(--brand-tint)}
+.qbtn .qi{flex:0 0 auto;font-size:17px}
+.belowlinks{text-align:center;font-size:13.5px;color:var(--muted);margin:16px 0 0;line-height:1.9}
+.belowlinks a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.belowlinks a:first-child{color:var(--accent-ink);font-weight:600}
+/* conversation: assistant text sits on the page, full column width; user turns are soft bubbles */
+.msg{margin:22px 0}
+.bot .bubble{background:none;border:0;box-shadow:none;padding:4px 0 0;font-size:16.5px;line-height:1.7}
+.user .bubble{background:var(--panel-2);color:var(--ink);border:1px solid var(--line);border-radius:20px;border-top-right-radius:6px;max-width:78%}
+.msg .avatar{width:32px;height:32px;border-radius:10px;font-size:16px;background:none}
+.msg .avatar img{width:32px;height:32px;border-radius:10px;display:block}
+.content{flex:1;min-width:0;max-width:none}
+.cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+.lc-photo{height:150px}
+@media(max-width:680px){
+ body.empty #log{flex:1 1 auto;margin-top:0;display:flex;flex-direction:column;justify-content:flex-end}
+ body.empty .below{order:1;margin-bottom:0;flex:0 1 auto;max-height:46vh}
+ .welcome h1{font-size:25px}.welcome .heroSub{font-size:15px}.wl-logo{width:48px;height:48px;margin-bottom:10px}
+ .qlist{grid-template-columns:1fr}.qbtn{font-size:14.5px;padding:10px 12px;min-height:44px}
+ .qtabs{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;scrollbar-width:none}.qtab{flex:0 0 auto}
+ .today{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;scrollbar-width:none}.today .chip{flex:0 0 auto}
+ .tbtn span{display:none}.tbtn{padding:0 11px}.voicebtn{padding:0 14px}
+ .composer{padding:4px 10px 10px}.composer-inner{padding:8px 8px 6px 14px}
+ .bot .bubble{font-size:16px}
+}
+</style></head><body class="empty">
 __HEADER__
-<div class="chatbar">
- <div class="actions">
-  <select id="lang" class="langsel" onchange="setLang(this.value)" aria-label="Language">
-   <option value="en">English</option><option value="hi">हिंदी</option><option value="te">తెలుగు</option>
-  </select>
-  <button class="iconbtn" id="spk" type="button" onclick="toggleSpeak()" title="Read answers aloud" aria-label="Toggle voice">🔊</button>
-  <button class="newchat" onclick="newChat()" aria-label="Start a new chat">✎ New chat</button>
-  <span class="status"><span class="dot"></span>__MODE__</span>
- </div>
-</div>
 __SKIPLINK__
 <main id="log"><div class="wrap" id="thread" aria-live="polite" aria-atomic="false">
  <section id="welcome" class="welcome">
-  <div class="herocard__HEROCLS__">__HEROBG__
-   <div class="hero-avatar"><img src="/logo" alt="" width="52" height="52"></div>
-   <h1>Namaste! I'm __ANAME__ — that means “friend”.</h1>
-   <p class="heroSub">Your desi friend for finding Indian America — restaurants, groceries, temples,
-    events, movies, doctors and more across the USA. Tell me what you want and roughly where.</p>
-  </div>
-  __FESTIVAL__
-  <div class="chips">__CHIPS__</div>
-  <button class="voicecta" onclick="startConvo()">🎙️ <span class="voicebtn-t">Talk to Dost</span></button>
-  <p class="voicetip">Hands-free voice — speak in English, हिंदी or తెలుగు</p>
-  <a class="browsecat" href="/browse">🗂️ <span class="browselink-t">Browse by category</span></a>
-  <p class="browselink" style="margin-top:4px"><a href="/add-business">🏪 <span>List your business free</span></a> · <a href="/about">About __PLAT__</a></p>
-  <p class="disclaim" style="margin-top:14px;font-size:13px;color:var(--muted)">Information only — <a href='/terms'>verify before relying</a> · <a href='/about'>About</a> · <a href='/faq'>FAQ</a></p>
-  <div class="cstrips">__STRIPS__</div>
+  <img class="wl-logo" src="/logo" alt="" width="60" height="60">
+  <h1>Namaste! What are you looking for today?</h1>
+  <p class="heroSub">Ask __ANAME__ by voice or text — restaurants, groceries, temples, events, doctors, visas and more, anywhere in the USA.</p>
  </section>
 </div></main>
 <div id="convobar" class="convobar" style="display:none">
@@ -306,18 +416,35 @@ __SKIPLINK__
 </div>
 <form class="composer" onsubmit="return submitForm(event)">
  <div class="composer-inner">
-  <textarea id="q" rows="1" autocomplete="off" placeholder="Ask anything… e.g. vegetarian thali in Jersey City"></textarea>
-  <button class="voicebtn" id="convo" type="button" onclick="toggleConvo()" title="Hands-free voice chat — speak your question and hear the answer" aria-label="Start voice conversation">
-   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-   <span class="vlabel">Voice</span></button>
-  __FLYERBTN__
-  <button class="micbtn" id="mic" type="button" onclick="startMic()" title="Dictate your search" aria-label="Speak to type">🎤</button>
-  <button class="send" type="submit" aria-label="Send">
-   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="20" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-  </button>
+  <textarea id="q" rows="1" autocomplete="off" aria-label="Message __ANAME__" placeholder="Ask anything… e.g. vegetarian thali in Jersey City"></textarea>
+  <div class="ctools">
+   __FLYERBTN__
+   <select id="lang" class="langsel" onchange="setLang(this.value)" aria-label="Chat language">
+    <option value="en">English</option><option value="hi">हिंदी</option><option value="te">తెలుగు</option>
+   </select>
+   <button class="iconbtn" id="spk" type="button" onclick="toggleSpeak()" title="Read answers aloud" aria-label="Read answers aloud">🔊</button>
+   <button class="tbtn" id="ideas" type="button" onclick="toggleIdeas()" aria-controls="below" aria-expanded="false">💡 <span>Questions</span></button>
+   <span class="ct-gap"></span>
+   <button class="micbtn" id="mic" type="button" onclick="startMic()" title="Dictate your question" aria-label="Dictate">🎤</button>
+   <button class="voicebtn" id="convo" type="button" onclick="toggleConvo()" title="Hands-free voice chat — speak your question and hear the answer" aria-label="Start voice conversation">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+    <span class="vlabel">Talk</span></button>
+   <button class="send" type="submit" aria-label="Send">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="20" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+   </button>
+  </div>
  </div>
  <div class="hint">__ANAME__ searches a live directory · <b>info only — verify independently</b> · Enter to send</div>
 </form>
+<section id="below" class="below" aria-label="Questions you can ask">
+ <div class="below-in">
+  __TODAY__
+  <div class="qtabs" role="tablist">__QTABS__</div>
+  __QLISTS__
+  <p class="belowlinks"><a href="/explore">Prefer to browse? Explore categories, deals &amp; events →</a>
+   · <a href='/add-business'>List your business free</a> · <a href='/terms'>Info only — verify before relying</a> · <a href='/about'>About</a> · <a href='/faq'>FAQ</a></p>
+ </div>
+</section>
 __TABBAR__
 __SHELLJS__
 <script>
@@ -332,35 +459,35 @@ let lang=localStorage.getItem('dost_lang')||'en';
 let speakOn=localStorage.getItem('dost_speak')==='1';
 const LOCALE={en:'en-US',hi:'hi-IN',te:'te-IN'};
 const I18N={
- en:{hero:"Namaste! I'm Dost — that means “friend”.",
-  heroSub:"Tell me what you're looking for and roughly where, and I'll find the closest ones.",
+ en:{hero:"Namaste! What are you looking for today?",
+  heroSub:"Ask Dost by voice or text — restaurants, groceries, temples, events, doctors, visas and more, anywhere in the USA.",
   contribLine:"New here? Add a place you love so others can find it too:",
   cRest:"➕ A restaurant I love",cGro:"➕ My go-to grocery",cTemple:"➕ My temple",
   placeholder:"Ask anything… e.g. vegetarian thali in Jersey City",
   hint:"Dost searches a live directory · Enter to send",
   nearme:"Near me",opennow:"Open now",newchat:"New chat",mic:"Speak",spk:"Read answers aloud",
   voiceBtn:"Talk to Dost",voiceTip:"Hands-free voice — speak in English, हिंदी or తెలుగు",
-  voiceLabel:"Voice",voiceStop:"Stop",
+  voiceLabel:"Talk",voiceStop:"Stop",
   browse:"Browse by category"},
- hi:{hero:"नमस्ते! मैं दोस्त हूँ — यानी आपका “मित्र”।",
-  heroSub:"बताइए आप क्या ढूँढ़ रहे हैं और किस शहर में — मैं आपके सबसे नज़दीकी जगहें खोज दूँगा।",
+ hi:{hero:"नमस्ते! आज आप क्या ढूँढ़ रहे हैं?",
+  heroSub:"दोस्त से बोलकर या लिखकर पूछें — रेस्टोरेंट, ग्रोसरी, मंदिर, इवेंट, डॉक्टर, वीज़ा और बहुत कुछ, पूरे अमेरिका में।",
   contribLine:"नए हैं? अपनी पसंदीदा जगह जोड़ें ताकि और लोग भी उसे पा सकें:",
   cRest:"➕ मेरा पसंदीदा रेस्टोरेंट",cGro:"➕ मेरी रोज़ की ग्रोसरी",cTemple:"➕ मेरा मंदिर",
   placeholder:"कुछ भी पूछें… जैसे जर्सी सिटी में वेज थाली",
   hint:"दोस्त एक लाइव डायरेक्टरी खोजता है · भेजने के लिए Enter",
   nearme:"मेरे पास",opennow:"अभी खुला",newchat:"नई चैट",mic:"बोलें",spk:"जवाब सुनाएँ",
   voiceBtn:"दोस्त से बात करें",voiceTip:"हैंड्स-फ़्री आवाज़ — अंग्रेज़ी, हिंदी या तेलुगु में बोलें",
-  voiceLabel:"आवाज़",voiceStop:"रोकें",
+  voiceLabel:"बोलें",voiceStop:"रोकें",
   browse:"श्रेणी के अनुसार ब्राउज़ करें"},
- te:{hero:"నమస్తే! నేను దోస్త్ — అంటే మీ “స్నేహితుడు”.",
-  heroSub:"మీరు ఏమి వెతుకుతున్నారో, ఏ నగరంలోనో చెప్పండి — దగ్గర్లోని వాటిని నేను చూపిస్తాను.",
+ te:{hero:"నమస్తే! ఈరోజు మీరు ఏమి వెతుకుతున్నారు?",
+  heroSub:"దోస్త్‌ను మాట్లాడి లేదా టైప్ చేసి అడగండి — రెస్టారెంట్లు, గ్రోసరీ, ఆలయాలు, ఈవెంట్లు, డాక్టర్లు, వీసాలు ఇంకా ఎన్నో, అమెరికా అంతటా.",
   contribLine:"కొత్తగా వచ్చారా? మీకు నచ్చిన ప్రదేశాన్ని జోడించండి, ఇతరులూ కనుగొంటారు:",
   cRest:"➕ నాకు ఇష్టమైన రెస్టారెంట్",cGro:"➕ నా రోజువారీ గ్రోసరీ",cTemple:"➕ నా ఆలయం",
   placeholder:"ఏదైనా అడగండి… ఉదా: జెర్సీ సిటీలో వెజ్ తాలి",
   hint:"దోస్త్ లైవ్ డైరెక్టరీని వెతుకుతుంది · పంపడానికి Enter",
   nearme:"నా దగ్గర",opennow:"ఇప్పుడు తెరిచి ఉంది",newchat:"కొత్త చాట్",mic:"మాట్లాడండి",spk:"సమాధానాలు చదవండి",
   voiceBtn:"దోస్త్‌తో మాట్లాడండి",voiceTip:"హ్యాండ్స్-ఫ్రీ వాయిస్ — ఇంగ్లీష్, హిందీ లేదా తెలుగులో మాట్లాడండి",
-  voiceLabel:"వాయిస్",voiceStop:"ఆపు",
+  voiceLabel:"మాట్లాడండి",voiceStop:"ఆపు",
   browse:"వర్గం వారీగా బ్రౌజ్ చేయండి"}
 };
 function T(){return I18N[lang]||I18N.en;}
@@ -376,7 +503,7 @@ function applyLang(){const t=T();
  const hint=document.querySelector('.hint');if(hint)hint.textContent=t.hint;
  const loc=document.querySelector('.fchip.loc');if(loc)loc.textContent='📍 '+t.nearme;
  const opn=document.querySelector('.fchip.open');if(opn)opn.textContent='● '+t.opennow;
- const nc=document.querySelector('.newchat');if(nc)nc.textContent='✎ '+t.newchat;
+ const nc=document.querySelector('.newchat span');if(nc)nc.textContent=t.newchat;
  const mic=document.getElementById('mic');if(mic)mic.title=t.mic;
  const spk=document.getElementById('spk');if(spk){spk.title=t.spk;spk.classList.toggle('on',speakOn);}
  const vl=document.querySelector('#convo .vlabel');if(vl)vl.textContent=convoMode?t.voiceStop:t.voiceLabel;
@@ -509,13 +636,25 @@ function newChat(){
   history=[];lastQuery='';lastBot=null;filters={vertical:null,open_now:false};
   document.querySelectorAll('.fchip').forEach(c=>c.classList.remove('on'));
   const all=document.querySelector('.fchip[data-v=""]');if(all)all.classList.add('on');
-  thread.innerHTML=WELCOME;ta.value='';ta.style.height='auto';applyLang();ta.focus();log.scrollTop=0;
+  thread.innerHTML=WELCOME;document.body.classList.add('empty');toggleIdeas(false);ta.value='';ta.style.height='auto';applyLang();ta.focus();log.scrollTop=0;
 }
 navigator.geolocation && navigator.geolocation.getCurrentPosition(
   p=>{geo={lat:p.coords.latitude,lng:p.coords.longitude};}, ()=>{}, {timeout:4000});
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 function scroll(){log.scrollTop=log.scrollHeight;}
-function hideWelcome(){const w=document.getElementById('welcome');if(w)w.style.display='none';}
+// Keep the start of the newest answer (and the question above it) in view, like ChatGPT/Claude:
+// a long reply with cards reads from the top instead of jumping to its last card.
+function reveal(content){var m=content&&content.closest?content.closest('.msg'):null;if(!m)return scroll();
+  var prev=m.previousElementSibling,top=(prev&&prev.classList.contains('user')?prev:m).offsetTop-12;
+  log.scrollTop=Math.max(0,top);}
+function toggleIdeas(force){var b=document.getElementById('below'),btn=document.getElementById('ideas');
+  if(document.body.classList.contains('empty')){var q=document.querySelector('.qbtn');if(q)q.focus();return;}
+  var open=(force===undefined)?!b.classList.contains('open'):force;b.classList.toggle('open',open);
+  if(btn){btn.classList.toggle('on',open);btn.setAttribute('aria-expanded',open?'true':'false');}}
+function qtab(btn){document.querySelectorAll('.qtab').forEach(function(t){t.setAttribute('aria-selected',t===btn?'true':'false');});
+  document.querySelectorAll('.qlist').forEach(function(l){l.hidden=(l.id!==btn.getAttribute('aria-controls'));});}
+function askQ(btn){toggleIdeas(false);send(btn.dataset.q||btn.textContent.trim(),false);}
+function hideWelcome(){const w=document.getElementById('welcome');if(w)w.style.display='none';document.body.classList.remove('empty');}
 function typing(){const t=el('div','typing');for(let i=0;i<3;i++)t.appendChild(el('span'));return t;}
 // Placeholder result cards shown while the answer is in flight, so the thread has the shape of
 // the answer before it has the content (a place-finding reply is nearly always cards).
@@ -567,7 +706,7 @@ function card(c){
   return d;
 }
 function addUser(text){const m=el('div','msg user');m.appendChild(el('div','bubble',text));thread.appendChild(m);scroll();}
-function addBot(){const m=el('div','msg bot');m.appendChild(el('div','avatar','🪷'));
+function addBot(){const m=el('div','msg bot');const av=el('div','avatar');const ai=document.createElement('img');ai.src='/logo';ai.alt='';av.appendChild(ai);m.appendChild(av);
   const content=el('div','content');const b=el('div','bubble');b.appendChild(typing());content.appendChild(b);
   content.appendChild(skeletons(2));
   m.appendChild(content);thread.appendChild(m);scroll();return content;}
@@ -582,7 +721,7 @@ function fillBot(content,reply,cards,suggest,contribute,mapData,fups){content.in
   if(contribute){const a=el('button','addcta','➕ Add a place you know');
     a.onclick=function(){openContribute(contribute.vertical||'',contribute.city||'');};content.appendChild(a);}
   else if(suggest&&suggest.url){const a=el('a','addcta',suggest.label||'➕ Add to directory');a.href=suggest.url;a.target='_blank';a.rel='noopener';content.appendChild(a);}
-  scroll();}
+  reveal(content);}
 // ---- generative UI: an answer renders components, not just prose + cards --------------------
 // An inline map of exactly these results, built from the server's mapview config -- so panning,
 // pin behaviour and the OSM tile-politeness rules are the same code as the listing pages use.
@@ -718,7 +857,7 @@ async function send(text,isRerun){
         if(obj.fallback){fell=true;break;}
         if(obj.delta!=null){
           if(!started){content.innerHTML='';bubble=el('div','bubble');content.appendChild(bubble);started=true;}
-          acc+=obj.delta;bubble.textContent=acc;scroll();
+          acc+=obj.delta;bubble.textContent=acc;reveal(content);
         }
         if(obj.final){fin=obj.final||{};cards=fin.cards||null;}
       }
@@ -765,15 +904,12 @@ def chat_page(request: Request) -> HTMLResponse:
     plat = html.escape(settings.platform_name)
     aname = html.escape(settings.assistant_name)
     mode = "live assistant" if assistant.llm_active() else "smart search"
-    chips = "".join(f"<button class='chip' onclick=\"ask(this.textContent)\">{html.escape(s)}</button>"
-                    for s in _SUGGESTIONS)
+    qtabs, qlists = _question_library()
     base = settings.public_web_url.rstrip("/")
     # "Today" strip in the hero: festival countdown + one upcoming event + one community question.
     # A daily-habit hook right on the homepage; each pill links deeper. Degrades to empty gracefully.
-    def _pill(href: str, inner: str) -> str:
-        return (f"<a href='{href}' style='display:inline-block;background:var(--warm-tint);"
-                "border:1px solid var(--warm-1);border-radius:999px;padding:7px 15px;margin:2px 4px 6px 0;"
-                f"color:var(--brand-ink);font-weight:600;font-size:14px;text-decoration:none'>{inner}</a>")
+    def _pill(question: str, inner: str) -> str:          # asks Dost, keeps the visitor in the chat
+        return (f"<button type='button' class='chip' data-q='{html.escape(question)}' onclick='askQ(this)'>{inner}</button>")
     _pills = []
     try:
         from .. import festivals
@@ -782,14 +918,14 @@ def chat_page(request: Request) -> HTMLResponse:
             _d = _nf["days_until"]
             _when = "today! 🎉" if _d == 0 else ("tomorrow" if _d == 1 else f"in {_d} days")
             _pills.append(_pill(
-                "/today", f"{html.escape(_nf['emoji'])} <b>{html.escape(_nf['name'])}</b> is {_when}"))
+                f"When is {_nf['name']}?", f"{html.escape(_nf['emoji'])}&nbsp;<b>{html.escape(_nf['name'])}</b>&nbsp;is {_when}"))
     except Exception:
         pass
     try:
         from ..events import queries as eq
         _ev = eq.get_indian_events(limit=1).get("results", [])
         if _ev:
-            _pills.append(_pill("/events", f"📅 {html.escape((_ev[0].get('name') or '')[:44])}"))
+            _pills.append(_pill("Indian events this weekend", f"📅 {html.escape((_ev[0].get('name') or '')[:44])}"))
     except Exception:
         pass
     try:
@@ -797,31 +933,17 @@ def chat_page(request: Request) -> HTMLResponse:
         if qa.enabled():
             _tq = qa.trending(limit=1)
             if _tq:
-                _pills.append(_pill(f"/q/{html.escape(_tq[0]['slug'])}",
+                _pills.append(_pill(_tq[0]['title'] or "Trending community questions",
                                     f"💬 {html.escape((_tq[0]['title'] or '')[:44])}"))
     except Exception:
         pass
-    festival_html = (f"<div style='margin:2px 0 8px'>{''.join(_pills)}</div>" if _pills else "")
+    festival_html = (f"<div class='today'>{''.join(_pills)}</div>" if _pills else "")
     flyerbtn_html = (
         '<button class="micbtn" id="flyerbtn" type="button" onclick="document.getElementById(\'flyerfile\').click()" '
         'title="Upload an event or business flyer" aria-label="Upload a flyer">📎</button>'
         '<input type="file" id="flyerfile" accept="image/jpeg,image/png,image/webp" style="display:none">'
         if settings.flyer_uploads_enabled else "")
     og_url = base + "/"          # the chat is the homepage
-    heroes = images.hero_images()
-    hero_bg = ""
-    if heroes:
-        step = 6
-        hero_bg = (f"<div class='herobg' style='--hbt:{step * len(heroes)}s' aria-hidden='true'>"
-                   + "".join(f"<img src='{h}' alt='' style='animation-delay:{i * step}s'"
-                             + (" fetchpriority='high'" if i == 0 else " loading='lazy'") + ">"
-                             for i, h in enumerate(heroes))
-                   + "</div>")
-        n = len(heroes)
-        # one keyframe set sized to the number of photos: fade in, hold, fade out
-        hold = 100 / n
-        hero_bg += ("<style>@keyframes hbfade{0%{opacity:0}" + f"{hold * .15:.1f}%{{opacity:1}}{hold:.1f}%{{opacity:1}}"
-                    f"{hold * 1.15:.1f}%{{opacity:0}}100%{{opacity:0}}}}</style>")
     og_img = f"{base}/og.png"    # raster card (SVG OG images don't render on FB/LinkedIn/WhatsApp/X)
     aname_raw = settings.assistant_name
     og_desc = (f"{settings.platform_name} — your guide to Indian America. Find Indian restaurants, "
@@ -844,7 +966,7 @@ def chat_page(request: Request) -> HTMLResponse:
         "__ATAG__": html.escape(settings.assistant_tagline),
         "__PTAG__": html.escape(settings.platform_tagline),
         "__AMEAN__": html.escape(settings.assistant_meaning),
-        "__CHIPS__": chips, "__FESTIVAL__": festival_html, "__FLYERBTN__": flyerbtn_html,
+        "__QTABS__": qtabs, "__QLISTS__": qlists, "__TODAY__": festival_html, "__FLYERBTN__": flyerbtn_html,
         "__OGURL__": html.escape(og_url),
         "__OGIMG__": html.escape(og_img), "__OGDESC__": html.escape(og_desc),
         "__JSONLD__": jsonld,
@@ -854,12 +976,11 @@ def chat_page(request: Request) -> HTMLResponse:
         "__KEYWORDS__": html.escape(_KEYWORDS),
         "__GA__": analytics_tag(),
         "__THEMEHEAD__": head_tags(), "__THEMEBTN__": theme_toggle(),
-        "__SKIPLINK__": skip_link("#log"), "__LANG__": i18n.html_lang(), "__TABBAR__": tabbar_html("/", static=True),
+        "__SKIPLINK__": skip_link("#log"), "__LANG__": i18n.html_lang(), "__TABBAR__": shell.tabbar_html("/", tabs_bar=False),
                 "__MAPHEAD__": mapview.head_tags(),
-        "__HEADER__": shell.header_html("/", search=False),     # the chat box IS the search here
-        "__HEROBG__": hero_bg, "__HEROCLS__": " has-photo" if hero_bg else "",
-        "__STRIPS__": home.strips(shell.viewer().get("city", ""), shell.viewer().get("state", "")),
-        "__STRIPCSS__": home.CSS,
+        "__HEADER__": shell.header_html("/", compact=True, extra=(            # the chat box IS the search here
+            "<button type='button' class='hbtn ghost newchat' onclick='newChat()' aria-label='Start a new chat'>"
+            f"{icons.icon('edit', 16)}<span>New chat</span></button>")),
         "__SHELLCSS__": shell.CSS,
         "__SHELLJS__": shell.JS,
     }

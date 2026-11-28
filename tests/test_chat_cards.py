@@ -47,7 +47,7 @@ def test_chat_homepage_decluttered():
     r = TestClient(app).get("/chat")
     assert r.status_code == 200
     assert "legal, tax, immigration, medical, or professional advice" not in r.text
-    assert "herocard" in r.text                 # warm hero band on the chat welcome
+    assert "wl-logo" in r.text and "herocard" not in r.text.split("</style>")[-1]   # minimal greeting
     # the shared site footer carries the static pages
     assert "verify before relying" in r.text
     assert "href='/terms'" in r.text and "href='/faq'" in r.text and "href='/about'" in r.text

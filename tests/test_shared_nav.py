@@ -40,7 +40,7 @@ def test_homepage_menu_not_hidden_on_mobile():
     and the search box stays visible in the header."""
     html = _client.get("/").text
     assert "class='hburger'" in html and "id='na-sheet'" in html
-    assert "class='tabbar" in html
+    assert "href='/explore'" in html
     sheet = html.split("id='na-sheet'")[1]
     for href in ("/browse", "/deals", "/events", "/articles", "/questions", "/add-business"):
         assert f"href='{href}'" in sheet, href

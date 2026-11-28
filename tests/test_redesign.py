@@ -111,7 +111,7 @@ def test_every_coupon_on_the_homepage_links_to_dealsbanana(monkeypatch):
     monkeypatch.setattr(owner_content, "live_offers", lambda **k: [{
         "partner": True, "url": "https://dealsbanana.com/deal/zz?utm_source=namasteamerica", "title": "ZZ Free Dosa",
         "name": "ZZ Cafe", "city": "Irving", "state": "TX", "is_free": True, "external_id": "zz", "source": "zz"}])
-    for path in ("/explore", "/"):
+    for path in ("/explore",):                     # the chat homepage carries no coupons
         t = TestClient(app).get(path).text
         assert "ZZ Free Dosa" in t and "href='https://dealsbanana.com/deal/zz?utm_source=namasteamerica'" in t, path
     home._CACHE.clear()

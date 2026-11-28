@@ -17,7 +17,7 @@ _client = TestClient(app)
 
 # Public shells that should carry the bar. Admin and the API docs are deliberately excluded:
 # they are desktop tools, not visitor pages.
-_PAGES = ["/", "/explore", "/browse", "/about", "/find", "/events", "/today", "/questions",
+_PAGES = ["/explore", "/browse", "/about", "/find", "/events", "/today", "/questions",
           "/insights", "/news", "/movies", "/for-business", "/faq", "/contact"]
 
 
@@ -65,13 +65,12 @@ def test_more_sheet_is_accessible():
     assert "Escape" in _client.get("/").text                      # dismissable from the keyboard
 
 
-def test_chat_bar_does_not_float_over_the_composer():
-    """On the chat page the composer owns the bottom edge of a full-height flex column, so the bar
-    must join the flow rather than be fixed on top of it."""
-    t = _client.get("/chat").text
-    assert "tabbar is-static" in t
-    # and it comes after the composer in document order
-    assert t.index("class=\"composer\"") < t.index("tabbar is-static")
+def test_chat_home_has_no_tab_bar_but_keeps_the_menu_sheet():
+    """The chat homepage is ChatGPT-style: the composer owns the bottom edge, no tab bar; every
+    destination is still one tap away in the ☰ sheet."""
+    t = _client.get("/chat", follow_redirects=True).text
+    assert "<nav class='tabbar" not in t
+    assert "id='na-sheet'" in t and "class='hburger'" in t
 
 
 def test_other_pages_use_the_fixed_bar():

@@ -125,7 +125,10 @@ def test_home_is_chatbot_directory_secondary():
     home = c.get("/")
     assert home.status_code == 200 and "chat/api" in home.text   # homepage IS the chatbot
     assert "href='/explore'" in home.text and "/browse" in home.text   # the directory is linked (secondary)
-    assert 'class="cstrips"' in home.text                        # picture strips under the chat
+    assert 'class="cstrips"' not in home.text                    # chat only: browsing lives on /explore
+    assert home.text.count("class='qbtn") >= 30 and "class='qtab'" in home.text   # question library
+    assert 'id="convo"' in home.text and 'id="mic"' in home.text                  # voice in the composer
+    assert "class='hdr-row2" not in home.text and "<nav class='tabbar" not in home.text   # no menu row / tab bar
     r = c.get("/chat?q=dosa")
     assert r.status_code == 301 and r.headers["location"] == "/?q=dosa"   # old links + deep links kept
     assert c.get("/explore").status_code == 200

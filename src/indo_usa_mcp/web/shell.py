@@ -269,8 +269,26 @@ def _account_menu() -> str:
             "</div></details>")
 
 
-def header_html(active: str = "", *, search: bool = True) -> str:
+def header_html(active: str = "", *, search: bool = True, compact: bool = False, extra: str = "") -> str:
+    """compact=True is the chat homepage's slim bar (ChatGPT-style): one row, no category menu row;
+    every destination sits behind the ☰ sheet and the "Explore" button."""
     plat = _esc(settings.platform_name)
+    if compact:
+        return (
+            "<header class='hdr hdr-compact'>"
+            "<div class='hdr-row1 wrap'>"
+            f"<button type='button' class='hburger' aria-label='{_esc(i18n.tr('nav_menu'))}' "
+            f"aria-controls='na-sheet' aria-expanded='false' onclick='naSheet(true)'>{icon('menu', 22)}</button>"
+            f"<a class='brand' href='/'><img src='/logo' alt='' width='36' height='36'>"
+            f"<span class='brand-t'>{plat}</span></a>"
+            "<div class='hsearch-gap'></div>"
+            "<div class='hdr-actions'>"
+            f"{extra}"
+            f"<a class='hbtn ghost explore-btn' href='/explore'>{icon('sparkles', 16)}<span>{_esc(i18n.tr('nav_explore'))}</span></a>"
+            f"{_lang_menu(active)}{theme_toggle()}{_account_menu()}"
+            f"<a class='hbtn cta' href='/add-business'>{icon('plus', 16)}<span>{_esc(i18n.tr('nav_add_business'))}</span></a>"
+            "</div></div>"
+            "</header>")
     return (
         "<header class='hdr'>"
         "<div class='hdr-row1 wrap'>"
@@ -326,7 +344,7 @@ def footer_html() -> str:
 
 
 # ------------------------------------------------------------------------------- mobile tab bar
-def tabbar_html(active: str = "", *, static: bool = False) -> str:
+def tabbar_html(active: str = "", *, static: bool = False, tabs_bar: bool = True) -> str:
     tabs = ""
     for ic, key, href in TABS:
         on = _is_on(active, href)
@@ -335,8 +353,8 @@ def tabbar_html(active: str = "", *, static: bool = False) -> str:
     sheet_links = "".join(f"<a href='{h}'>{_esc(l)}</a>" for h, l in flat_nav())
     cls = "tabbar is-static" if static else "tabbar"
     return (
-        f"<nav class='{cls}' aria-label='Primary'>{tabs}</nav>"
-        "<div class='navsheet' id='na-sheet' hidden onclick='if(event.target===this)naSheet(false)'>"
+        (f"<nav class='{cls}' aria-label='Primary'>{tabs}</nav>" if tabs_bar else "")
+        + "<div class='navsheet' id='na-sheet' hidden onclick='if(event.target===this)naSheet(false)'>"
         f"<div class='navsheet-panel' role='dialog' aria-modal='true' aria-label='{_esc(i18n.tr('nav_menu'))}'>"
         "<div class='navsheet-grip' aria-hidden='true'></div>"
         f"<div class='ns-search'>{search_form(compact=True)}</div>"
@@ -387,6 +405,15 @@ CSS = """
  .brand img{width:36px;height:36px;border-radius:10px;display:block}
  .brand-t{font-weight:800;font-size:17px;letter-spacing:-.01em;white-space:nowrap}
  .hburger{display:none;border:0;background:none;color:var(--ink);padding:6px;border-radius:var(--r-md);cursor:pointer}
+ .hdr-compact{box-shadow:none;border-bottom-color:var(--line-3)}
+ .hdr-compact .hdr-row1{min-height:56px;padding-top:6px;padding-bottom:6px}
+ .hdr-compact .hburger{display:inline-flex}
+ @media(max-width:760px){.hdr-compact .hdr-row1{flex-wrap:nowrap;gap:8px}.hdr-compact .brand{flex:0 1 auto;min-width:0}
+  .hdr-compact .brand-t{overflow:hidden;text-overflow:ellipsis}
+  .hdr-compact .explore-btn span,.hdr-compact .newchat span{display:none}
+  .hdr-compact .explore-btn,.hdr-compact .newchat{padding:8px 10px}}
+ @media(max-width:480px){.hdr-compact .brand-t{display:none}}
+ @media(max-width:760px){.hdr-compact .hsearch-gap{order:1;flex:1}}
  /* search */
  .hsearch{display:flex;flex:1 1 auto;min-width:0;align-items:stretch;background:var(--bg);border:1.5px solid var(--line-2);
    border-radius:var(--r-pill);overflow:hidden;transition:.15s}
