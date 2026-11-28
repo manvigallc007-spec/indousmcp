@@ -28,7 +28,7 @@ def test_groq_preset_fills_base_url_model_and_tools():
     s = Settings(llm_provider="groq", _env_file=None)
     assert s.llm_enabled is True
     assert s.effective_llm_base_url == "https://api.groq.com/openai/v1"
-    assert s.effective_llm_model == "llama-3.3-70b-versatile"
+    assert s.effective_llm_model == "openai/gpt-oss-120b"
     assert s.effective_llm_use_tools is True
 
 
@@ -49,7 +49,7 @@ def test_blank_env_values_fall_back_to_preset():
     # Compose injects empty LLM_BASE_URL/LLM_MODEL defaults; blank must mean "use the preset".
     s = Settings(llm_provider="groq", llm_base_url="", llm_model="", _env_file=None)
     assert s.effective_llm_base_url == "https://api.groq.com/openai/v1"
-    assert s.effective_llm_model == "llama-3.3-70b-versatile"
+    assert s.effective_llm_model == "openai/gpt-oss-120b"
 
 
 def test_custom_llm_provider_uses_explicit_fields():

@@ -21,7 +21,9 @@ _LLM_PRESETS: dict[str, dict] = {
     "ollama": {"llm_base_url": "http://localhost:11434/v1",
                "llm_model": "gemma2:2b", "llm_use_tools": False},
     "groq": {"llm_base_url": "https://api.groq.com/openai/v1",
-             "llm_model": "llama-3.3-70b-versatile", "llm_use_tools": True},
+             # llama-3.3-70b-versatile was shut down by Groq on 2026-08-16; gpt-oss-120b is its named
+             # replacement (free tier, tool calling). Check console.groq.com/docs/deprecations.
+             "llm_model": "openai/gpt-oss-120b", "llm_use_tools": True},
     "gemini": {"llm_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                "llm_model": "gemini-2.0-flash", "llm_use_tools": False},
 }
