@@ -19,7 +19,7 @@ from starlette.routing import Route
 
 from .. import db, hours, verticals
 from ..config import settings
-from . import cards, i18n, mapview, seo, staticmap
+from . import cards, i18n, images, mapview, seo, staticmap
 from .chat import _CAT_BLURB, _CAT_COLOR
 from .common import share_html
 from .icons import cat_icon
@@ -40,6 +40,8 @@ CATEGORY_CSS = """
 .catcard .cc-ic{width:48px;height:48px;border-radius:13px;display:grid;place-items:center;font-size:25px;color:var(--c);
  background:#f4f2f0;background:linear-gradient(135deg,color-mix(in srgb,var(--c) 26%,var(--panel)),
  color-mix(in srgb,var(--c) 9%,var(--panel)));flex:0 0 auto}
+.catcard .cc-photo{width:64px;height:64px;border-radius:16px;overflow:hidden;padding:0;background:var(--panel-2)}
+.catcard .cc-photo img{width:100%;height:100%;object-fit:cover;display:block}
 .catcard .cc-tx{display:flex;flex-direction:column;line-height:1.3;min-width:0}
 .catcard .cc-tx b{font-size:15px} .catcard .cc-n{color:var(--c);font-size:12px;font-weight:700}
 .catcard .cc-bl{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -66,9 +68,11 @@ def _counts() -> dict[str, int]:
     return out
 
 
-def _tile(icon: str, color: str, label: str, href: str, count: str, blurb: str) -> str:
+def _tile(icon: str, color: str, label: str, href: str, count: str, blurb: str, img: str | None = None) -> str:
+    media = (f"<span class='cc-ic cc-photo'><img src='{img}' alt='' loading='lazy'></span>" if img
+             else f"<span class='cc-ic'>{icon}</span>")
     return (f"<a class='catcard' href='{href}' style='--c:{color}'>"
-            f"<span class='cc-ic'>{icon}</span>"
+            f"{media}"
             f"<span class='cc-tx'><b>{html.escape(label)}</b>"
             f"<span class='cc-n'>{html.escape(count)}</span>"
             f"<span class='cc-bl'>{html.escape(blurb)}</span></span></a>")
@@ -84,7 +88,7 @@ def _extra_categories() -> list[str]:
         nm = 0
     tiles.append(_tile(cat_icon("movies", 24), _CAT_COLOR.get("movies", "var(--cat-movies)"),
                        "Movies", "/movies", f"{nm} now playing" if nm else "In theaters",
-                       "Indian films now in US theaters"))
+                       "Indian films now in US theaters", images.category_image("movies")))
     try:
         from .. import h1b
         ne = h1b.count()
@@ -92,7 +96,7 @@ def _extra_categories() -> list[str]:
         ne = 0
     tiles.append(_tile(cat_icon("employers", 24), _CAT_COLOR.get("employers", "var(--cat-employers)"),
                        "H-1B Sponsors", "/employers", f"{ne:,} employers" if ne else "Visa sponsors",
-                       "US employers that sponsor visas"))
+                       "US employers that sponsor visas", images.category_image("employers")))
     return tiles
 
 
@@ -102,7 +106,7 @@ def category_grid() -> str:
     cells = [_tile(cat_icon(v, 24), _CAT_COLOR.get(v, "var(--faint)"), cfg["label"],
                    "/events" if v == "events" else f"/browse/{v}",
                    f"{counts.get(v, 0)} listing{'s' if counts.get(v, 0) != 1 else ''}",
-                   _CAT_BLURB.get(v, ""))
+                   _CAT_BLURB.get(v, ""), images.category_image(v))
              for v, cfg in verticals.VERTICALS.items()]
     cells += _extra_categories()
     return f"<div class='catgrid'>{''.join(cells)}</div>"

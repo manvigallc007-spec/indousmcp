@@ -10,6 +10,7 @@ extend FESTIVAL_DATES with a new year before the last dated entry runs out (Moni
 from __future__ import annotations
 
 import datetime
+import re
 from typing import Any
 
 # (festival, when in the current year, short note). Exact day only where the date is fixed/solar.
@@ -253,6 +254,10 @@ def days_of_runway(today: datetime.date | None = None) -> int:
     return (dated[-1]["date"] - t).days if dated else 0
 
 
+_FIND_STOP = {"when", "what", "how", "many", "days", "day", "until", "this", "year", "next", "the", "and",
+              "date", "coming", "upcoming", "festival", "festivals", "celebrate", "celebrated", "for"}
+
+
 def find(query: str, today: datetime.date | None = None) -> dict[str, Any] | None:
     """The soonest upcoming festival whose name loosely matches `query` (for 'when is diwali')."""
     q = (query or "").strip().lower()
@@ -263,7 +268,9 @@ def find(query: str, today: datetime.date | None = None) -> dict[str, Any] | Non
         if (e["date"] - t).days < 0:
             continue
         name = e["name"].lower()
-        if q in name or any(w in name for w in q.split() if len(w) > 2):
+        # words, not whitespace chunks: "When is Diwali?" must match on "diwali", not "diwali?"
+        if q in name or any(w in name for w in re.findall(r"[a-z]+", q)
+                            if len(w) > 2 and w not in _FIND_STOP):
             return {**e, "days_until": (e["date"] - t).days}
     return None
 

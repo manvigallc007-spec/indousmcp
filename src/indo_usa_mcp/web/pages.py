@@ -167,6 +167,20 @@ def about(request: Request) -> HTMLResponse:
 <p class="lead" style="margin-top:18px">Focused on the Indian (from India) diaspora in the USA — a
  little India, searchable by the world.</p>
 <div class="ctarow"><a class="cta" href="/">💬 Ask {a}</a> <a class="cta" href="/add-business">➕ Add your business</a></div>"""
+    from . import images as _images
+    cr = _images.credits()
+    if cr:
+        rows = "".join(
+            f"<li><b>{html.escape(c['subject'].replace('cat-', '').replace('hero-', '').replace('fest-', '').replace('ev-', '').replace('-', ' ').title())}</b>: "
+            f"<a href='{html.escape(c['source'] or '#')}' rel='nofollow noopener' target='_blank'>{html.escape(c['title'][:80])}</a>"
+            f" by {html.escape(c['author'])} · "
+            + (f"<a href='{html.escape(c['licence_url'])}' rel='nofollow noopener' target='_blank'>{html.escape(c['licence'])}</a>"
+               if c.get("licence_url") else html.escape(c["licence"]))
+            + "</li>" for c in cr)
+        body += ("<details style='margin-top:26px'><summary style='cursor:pointer;font-weight:700'>Image credits</summary>"
+                 "<p class='muted' style='font-size:14px'>Category, banner and festival photos are used under Creative Commons "
+                 "licences (resized and cropped). Listing photos belong to the businesses or the people who shared them.</p>"
+                 f"<ul style='font-size:13.5px'>{rows}</ul></details>")
     return _doc("/about", f"{settings.platform_name} — Indian America, searchable by people & AI",
                 f"{settings.platform_name} is an agent-first directory & AI guide ({settings.assistant_name}) "
                 "for Indians from India in the USA — find restaurants, temples, groceries, events, "

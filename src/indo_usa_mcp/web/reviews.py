@@ -32,7 +32,9 @@ from .cards import CSS as _CARDS_CSS
 _CSS = """<style>
 .lhero{display:grid;grid-template-columns:minmax(0,380px) 1fr;gap:22px;align-items:start;margin:6px 0 14px}
 .lhero-media{aspect-ratio:4/3;border-radius:var(--r-xl);overflow:hidden;background:var(--panel-2)}
+.lhero-media{position:relative}
 .lhero-media img{width:100%;height:100%;object-fit:cover;display:block}
+.stock-note{position:absolute;right:10px;bottom:10px;background:rgba(0,0,0,.55);color:var(--on-photo);font-size:11.5px;padding:3px 8px;border-radius:999px}
 .lhero-media.nophoto{display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 10%,var(--panel-2))}
 .lhero-body h1{margin:6px 0 6px}
 .lhero-rate{margin:0 0 8px} .lhero-rate .rate{font-size:15px} .lhero-rate .stars{font-size:16px}
@@ -314,9 +316,12 @@ def listing_page(request: Request) -> HTMLResponse:
     _email = portal_email(request) or ""
     actions += _cards.save_button(v, listing_id, saved=bool(_email and accounts.is_saved(_email, v, listing_id)),
                                   email=_email, back=f"/listing/{v}/{listing_id}")
-    hero_img = (f"<div class='lhero-media'><img src='{html.escape(r['photo_url'])}' alt='{html.escape(r['name'])}' "
-                f"onerror='this.parentNode.remove()'></div>" if r.get("photo_url") else
-                f"<div class='lhero-media nophoto' style='--c:var(--cat-{v})'>{_cic(v, 44)}</div>")
+    from . import images as _images
+    _src, _stock = _images.photo_or_stock(r, v)
+    hero_img = (f"<div class='lhero-media'><img src='{html.escape(_src)}' alt='{html.escape(r['name'])}' "
+                f"onerror='this.parentNode.remove()'>"
+                + ("<span class='stock-note'>Representative photo</span>" if _stock else "") + "</div>"
+                if _src else f"<div class='lhero-media nophoto' style='--c:var(--cat-{v})'>{_cic(v, 44)}</div>")
     if ok == "message":
         banner = "<div class='banner ok'>✓ Your message was sent to the business.</div>"
     body = (

@@ -140,6 +140,8 @@ MORE_MENU: list[tuple[str, str, str]] = [
     ("/about", "info", "nav_about"), ("/faq", "message", "nav_faq"), ("/contact", "mail", "nav_contact"),
 ]
 PRIMARY: list[tuple[str | None, str, str, object]] = [
+    ("/", "message", "nav_ask_dost", None),
+    ("/explore", "sparkles", "nav_explore", None),
     ("/browse", "layout", "nav_businesses", "cats"),
     ("/deals", "ticket", "nav_deals", None),
     ("/events", "calendar", "nav_events", None),
@@ -150,7 +152,7 @@ PRIMARY: list[tuple[str | None, str, str, object]] = [
 
 # Mobile tab bar: the five thumb-reach destinations the user chose.
 TABS: list[tuple[str, str, str]] = [            # (icon, i18n key, href)
-    ("home", "nav_home", "/"), ("search", "nav_search", "/find"), ("ticket", "nav_deals", "/deals"),
+    ("message", "nav_ask", "/"), ("sparkles", "nav_explore", "/explore"), ("ticket", "nav_deals", "/deals"),
     ("heart", "nav_saved", "/account/saved"), ("user", "nav_account", "/account"),
 ]
 
@@ -158,7 +160,7 @@ TABS: list[tuple[str, str, str]] = [            # (icon, i18n key, href)
 def flat_nav(lang_code: str | None = None) -> list[tuple[str, str]]:
     """Every destination in the header, flattened, as (href, label) — for sitemaps, the ☰ sheet and
     tests that assert each one is reachable."""
-    out: list[tuple[str, str]] = [("/", i18n.tr("nav_home", lang_code=lang_code))]
+    out: list[tuple[str, str]] = []
     for href, _ic, key, sub in PRIMARY:
         if href:
             out.append((href, i18n.tr(key, lang_code=lang_code)))
@@ -214,7 +216,7 @@ def nav_row(active: str = "") -> str:
         cls = " class='on'" if on else ""
         cur = " aria-current='page'" if on else ""
         if sub is None:
-            out += f"<a href='{href}'{cls}{cur}>{label}</a>"
+            out += (f"<a href='{href}'{cls}{cur}>" + (icon(ic, 15) if href == "/" else "") + f"{label}</a>")
             continue
         body = _cat_menu() if sub == "cats" else _dropdown(sub)
         out += (f"<details class='hmenu{' is-mega' if sub == 'cats' else ''}'>"
@@ -345,7 +347,7 @@ def tabbar_html(active: str = "", *, static: bool = False) -> str:
 
 
 def dost_fab(active: str = "") -> str:
-    if active.startswith("/chat"):
+    if active == "/" or active.startswith("/chat"):        # the chat IS the page
         return ""
     return (f"<a class='dost-fab' href='/chat' aria-label='{_esc(i18n.tr('ask_dost'))} {_esc(settings.assistant_name)}'>"
             f"{icon('message', 22)}<span>{_esc(i18n.tr('ask_dost'))} {_esc(settings.assistant_name)}</span></a>")
@@ -436,7 +438,7 @@ CSS = """
    padding:9px 12px;border-radius:var(--r-md);white-space:nowrap}
  .hnav>a:hover,.hnav>details>summary:hover,.hnav>details[open]>summary{background:var(--panel-2);color:var(--brand-strong)}
  .hnav>a.on,.hnav>details>summary.on{color:var(--brand-strong);box-shadow:inset 0 -2px 0 var(--brand)}
- .hnav .ic{opacity:.8}
+ .hnav .ic{opacity:.8} .hnav>a{display:inline-flex;align-items:center;gap:6px}
  .mega{position:absolute;top:calc(100% + 6px);left:0;background:var(--panel);border:1px solid var(--line);
    border-radius:var(--r-xl);box-shadow:var(--shadow-4);padding:14px;z-index:80;width:min(720px,calc(100vw - 40px))}
  .mega-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}

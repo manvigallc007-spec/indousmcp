@@ -66,8 +66,10 @@ def business_card(r: dict, v: str | None = None, *, tr: dict | None = None, rank
     loc = ", ".join(x for x in ((r.get("city") or "").title(), (r.get("state") or "").upper()) if x)
     addr = (r.get("address_full") or "").strip() or loc
 
-    photo = (f"<img src='{_esc(r['photo_url'])}' alt='' loading='lazy' onerror=\"this.parentNode.classList.add('nophoto');this.remove()\">"
-             if r.get("photo_url") else "")
+    from . import images
+    src, stock = images.photo_or_stock(r, v)
+    photo = (f"<img src='{_esc(src)}' alt='' loading='lazy'{' class=stock' if stock else ''} "
+             "onerror=\"this.parentNode.classList.add('nophoto');this.remove()\">" if src else "")
     media = (f"<a class='bc-media{'' if photo else ' nophoto'}' href='{href}' tabindex='-1' aria-hidden='true' "
              f"style='--c:var(--cat-{v})'>{photo}<span class='bc-ph'>{cat_icon(v, 28)}</span></a>")
 
@@ -149,6 +151,7 @@ CSS = """
  .bcard:hover{transform:translateY(-2px);box-shadow:var(--shadow-3)}
  .bc-media{display:block;position:relative;aspect-ratio:16/9;background:color-mix(in srgb,var(--c) 10%,var(--panel-2));overflow:hidden}
  .bc-media img{width:100%;height:100%;object-fit:cover;display:block}
+ .bc-media img.stock{filter:saturate(.85) brightness(.92)}
  .bc-ph{display:none;position:absolute;inset:0;place-items:center;color:var(--c);opacity:.8}
  .bc-media.nophoto .bc-ph{display:grid}
  .bc-body{padding:12px 14px 12px;display:flex;flex-direction:column;gap:6px;flex:1}

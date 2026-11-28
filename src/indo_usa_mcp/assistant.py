@@ -668,6 +668,8 @@ _TOPIC_SIGNALS = (
     "saree", "sari", "lehenga", "kurta", "sherwani", "mehndi", "henna", "rangoli", "ayurveda",
     "bhangra", "kirtan", "shaadi", "matrimony", "rishta", "pandit", "priest",
     "h1b", "h-1b", "green card", "oci", " pio ", "nri", "visa", "remittance",
+    "immigration", "lawyer", "attorney", "cpa", "accountant", "tax preparer", "realtor", "tithi",
+    "panchang", "h-4", "h4 ead", " opt ", "stem opt", "f-1", "uscis",
     "samaj", "sangam", "mandal", "association",
 )
 
@@ -799,6 +801,12 @@ def _discovery_reply(query: str, messages: list[dict], geo: dict | None, filters
             "contribute": {"vertical": vertical, "city": city, "state": state}}
 
 
+_KB_STOP = {"what", "how", "the", "and", "for", "does", "can", "should", "with", "from", "this", "that",
+            "are", "is", "do", "you", "your", "about", "tell", "explain", "between", "difference", "india",
+            "indian", "indians", "usa", "america", "american", "renew", "get", "need", "who", "when", "where",
+            "which", "why", "there", "have", "has", "will", "would", "could"}
+
+
 def _knowledge_reply(query: str, messages: list[dict], geo: dict | None, filters: dict | None) -> dict:
     """Free-form answer to a knowledge question — retrieve from the per-vertical knowledge base and
     answer in prose (with the LLM if available). Falls back to the free web sources when the KB has
@@ -827,7 +835,15 @@ def _knowledge_reply(query: str, messages: list[dict], geo: dict | None, filters
                 return {"reply": ans, "cards": [], "provider": "knowledge"}
         except Exception:
             pass
-    top = hits[0]
+    qwords = {w for w in re.findall(r"[a-z0-9-]{3,}", (query or "").lower()) if w not in _KB_STOP}
+
+    def overlap(h: dict) -> int:
+        text = f"{h.get('title') or ''} {h.get('text') or ''}".lower()
+        return sum(1 for w in qwords if w in text)
+    ranked = sorted(hits, key=overlap, reverse=True)
+    top = ranked[0]
+    if qwords and overlap(top) < max(1, min(2, len(qwords) // 2)):
+        return _web_fallback(query, geo, filters)          # the KB has nothing on this -> the web
     tail = f"\n\n— {top['title']}" if top.get("title") else ""
     return {"reply": (top.get("text") or "")[:800] + tail, "cards": [], "provider": "knowledge"}
 
@@ -964,7 +980,8 @@ def diagnose() -> dict[str, Any]:
 _LOCAL_WORDS = ("restaurant", "food", "eat", "dinner", "lunch", "thali", "temple", "mandir",
                 "grocery", "store", "salon", "threading", "doctor", "clinic", "dentist",
                 "studio", "yoga", "dance", "class", "sweets", "mithai", "bakery", "jewelry",
-                "jeweler", "saree", "near me", "nearby", "around me")
+                "jeweler", "saree", "near me", "nearby", "around me", "lawyer", "attorney",
+                "cpa", "accountant", "realtor", "tutor", "event")
 _STATES = ("al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga", "hi", "id", "il", "in",
            "ia", "ks", "ky", "la", "me", "md", "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv",
            "nh", "nj", "nm", "ny", "nc", "nd", "oh", "ok", "or", "pa", "ri", "sc", "sd", "tn",
@@ -1173,6 +1190,196 @@ def _deals_reply(query: str, filters: dict | None, geo: dict | None = None) -> d
     return {"reply": f"{note}Here are live deals{where}. 🎟{tail}", "cards": cards, "provider": "deals"}
 
 
+# --- news: "latest H-1B news" / "news for Indians in the USA" -> our roundups + the headline feed,
+# newest first, filtered by topic words when they match. Headlines link to the source.
+_NEWS_RE = re.compile(r"\b(news|headlines?|latest updates?|what'?s new with|current affairs)\b")
+_NEWS_STOP = {"news", "headline", "headlines", "latest", "update", "updates", "the", "for", "about",
+              "on", "in", "of", "what", "whats", "is", "are", "any", "today", "this", "week", "recent",
+              "indian", "indians", "usa", "us", "america", "american", "americans", "nri", "show", "me",
+              "give", "tell", "and", "community", "current", "affairs", "new", "with"}
+
+
+def _is_news_query(query: str) -> bool:
+    return bool(_NEWS_RE.search((query or "").lower()))
+
+
+def _news_reply(query: str, filters: dict | None) -> dict:
+    from . import articles, news
+    ql = (query or "").lower()
+    words = [w for w in re.findall(r"[a-z0-9-]+", ql) if w not in _NEWS_STOP and len(w) > 2]
+    arts = articles.latest(limit=6) if articles.enabled() else []
+    heads = news.latest(limit=30) if news.enabled() else []
+
+    def hit(text: str) -> bool:
+        t = (text or "").lower().replace("h1b", "h-1b")
+        return any(w.replace("h1b", "h-1b") in t for w in words)
+    if words:
+        arts = [a for a in arts if hit(f"{a.get('title')} {a.get('dek')}")] or ([] if heads else arts)
+        hh = [h for h in heads if hit(h.get("title"))]
+        heads = hh or heads
+    cards = []
+    base = settings.public_web_url.rstrip("/")
+    for a in arts[:2]:
+        cards.append({"vertical": "news", "id": None, "name": a.get("title"),
+                      "description": (a.get("dek") or "")[:240], "website": f"{base}/article/{a['slug']}",
+                      "cta_label": "Read the roundup", "features": [articles.CATEGORIES.get(a.get("category"), "Roundup")]})
+    for h in heads[:10 - len(cards)]:
+        when = h["published_at"].strftime("%b %d") if hasattr(h.get("published_at"), "strftime") else ""
+        cards.append({"vertical": "news", "id": None, "name": h.get("title"), "description": "",
+                      "website": h.get("url"), "cta_label": "Read at source",
+                      "features": [x for x in (h.get("source"), when) if x]})
+    if not cards:
+        return {"reply": "I don't have fresh headlines right now — try the News page in a little while.",
+                "cards": [], "provider": "news"}
+    topic = f" on {' '.join(words)}" if words and any(hit(c['name'] or '') for c in cards) else ""
+    return {"reply": f"Here's the latest news for Indians in the USA{topic} — newest first. 📰",
+            "cards": cards, "provider": "news"}
+
+
+# --- today: "today's tithi", "what's happening in Indian America today" -> the daily briefing.
+_TODAY_RE = re.compile(r"\b(tithi|panchang|panchangam|nakshatra)\b|\b(happening|going on)\b.*\btoday\b"
+                       r"|\btoday in indian america\b|\bdaily briefing\b")
+
+
+def _is_today_query(query: str) -> bool:
+    return bool(_TODAY_RE.search((query or "").lower()))
+
+
+def _today_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
+    from . import today
+    city, st = _extract_location(query)
+    lat = lng = None
+    if geo and geo.get("lat") is not None:
+        lat, lng = float(geo["lat"]), float(geo["lng"])
+    feed = today.assemble(city=city, state=st, lat=lat, lng=lng)
+    parts = []
+    if feed.get("tithi"):
+        parts.append(f"🌙 Today's tithi is {feed['tithi'].replace(' (approx.)', '')} (approximate — confirm with "
+                     "your temple's panchang).")
+    fest = feed.get("festival")
+    if fest:
+        parts.append(f"{fest.get('emoji') or '🎉'} {fest['name']} is {fest['when']}."
+                     + (f" {fest['greeting']}" if fest.get("greeting") and fest["days_until"] <= 1 else ""))
+    cards = []
+    for e in (feed.get("events") or [])[:4]:
+        when = e["start_at"].strftime("%a %b %d, %I:%M %p").replace(" 0", " ") if hasattr(e.get("start_at"), "strftime") else ""
+        cards.append({"vertical": "events", "id": None, "name": e.get("name"),
+                      "description": "", "website": f"{settings.public_web_url.rstrip('/')}/events",
+                      "cta_label": "See event", "features": [x for x in (when, e.get("venue_name"), e.get("city")) if x]})
+    if cards:
+        parts.append("Coming up near you:")
+    parts.append("Your full daily briefing is on the Today page.")
+    return {"reply": " ".join(parts), "cards": cards, "provider": "today"}
+
+
+# --- community Q&A: "questions about OPT", "what does the community say about H-4 EAD"
+_QA_RE = re.compile(r"\b(community|people|others|anyone)\b.*\b(say|says|think|experience|recommend|know)\b"
+                    r"|\bquestions? (about|on|regarding)\b|\bq ?& ?a\b|\bask the community\b")
+_QA_STOP = {"what", "does", "do", "the", "community", "say", "says", "about", "on", "regarding", "questions",
+            "question", "people", "others", "anyone", "think", "know", "experience", "experiences",
+            "recommend", "ask", "any", "is", "are", "there", "for", "q&a", "qa", "and", "with", "in", "of"}
+
+
+def _is_qa_query(query: str) -> bool:
+    return bool(_QA_RE.search((query or "").lower()))
+
+
+def _qa_reply(query: str, filters: dict | None) -> dict:
+    from . import qa
+    if not qa.enabled():
+        return {"reply": "Community Q&A isn't available right now.", "cards": [], "provider": "qa"}
+    words = [w for w in re.findall(r"[a-z0-9-]+", (query or "").lower()) if w not in _QA_STOP and len(w) > 1]
+    rows: list[dict] = []
+    seen = set()
+    for w in ([" ".join(words)] if len(words) > 1 else []) + words:
+        for r in qa.search_questions(w, limit=8):
+            if r["slug"] not in seen:
+                seen.add(r["slug"])
+                rows.append(r)
+    base = settings.public_web_url.rstrip("/")
+    ask = f"{base}/ask"
+    if not rows:
+        topic = " ".join(words) or "that"
+        trend = qa.trending(limit=4)
+        cards = [{"vertical": "qa", "id": None, "name": t["title"], "description": "",
+                  "website": f"{base}/q/{t['slug']}", "cta_label": "Read answers",
+                  "features": [f"{t.get('answer_count') or 0} answers"]} for t in trend]
+        return {"reply": f"Nobody has asked about {topic} in our community Q&A yet — you can be the first: {ask} . "
+                + ("Here's what people are discussing lately." if cards else ""),
+                "cards": cards, "provider": "qa"}
+    cards = [{"vertical": "qa", "id": None, "name": r["title"], "description": "",
+              "website": f"{base}/q/{r['slug']}", "cta_label": "Read answers",
+              "features": [x for x in (f"{r.get('answer_count') or 0} answers",
+                                       ", ".join(y for y in (r.get("city"), r.get("state")) if y)) if x]}
+             for r in rows[:8]]
+    return {"reply": f"Here's what the community has asked and answered. Have your own question? Ask it here: {ask}",
+            "cards": cards, "provider": "qa"}
+
+
+# --- events: "indian events this weekend in Dallas", "garba near me" -> the events calendar, by date.
+_EVENT_RE = re.compile(r"\b(events?|garba|dandiya|mela|concerts?|kirtans?|satsangs?|celebrations?|"
+                       r"cultural programs?|things to do|what'?s on)\b")
+_EVENT_STOP = {"event", "events", "indian", "desi", "near", "me", "in", "this", "next", "weekend", "week",
+               "today", "tonight", "tomorrow", "any", "the", "upcoming", "coming", "up", "around", "what",
+               "whats", "are", "there", "show", "find", "for", "to", "do", "things", "on", "at", "and"}
+
+
+def _is_event_query(query: str) -> bool:
+    ql = (query or "").lower()
+    return bool(_EVENT_RE.search(ql)) and not _is_deal_query(ql)
+
+
+def _events_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
+    from .events import queries as eq
+    ql = (query or "").lower()
+    city, st = _extract_location(query)
+    words = [w for w in re.findall(r"[a-z]+", ql) if w not in _EVENT_STOP and len(w) > 2
+             and not (city and w in city.lower())]
+    rows: list[dict] = []
+    where = ""
+    if city or st:
+        rows = eq.get_indian_events(city=city, state=st, limit=40).get("results", [])
+        where = f" in {city or st}"
+        if not rows and city and st:
+            rows = eq.get_indian_events(state=st, limit=40).get("results", [])
+            where = f" in {st}" if rows else where
+    elif geo and geo.get("lat") is not None:
+        rows = eq.get_indian_events(lat=float(geo["lat"]), lng=float(geo["lng"]), radius_miles=60, limit=40).get("results", [])
+        where = " near you" if rows else ""
+    note = ""
+    if not rows:
+        if where:
+            note = f"I don't see upcoming Indian events{where} yet, so here's what's coming up elsewhere. "
+        rows = eq.get_indian_events(limit=40).get("results", [])
+        where = ""
+    if words:
+        hits = [e for e in rows if any(w in f"{e.get('name')} {e.get('category')} {e.get('description')} "
+                                              f"{' '.join(e.get('tags') or [])}".lower() for w in words)]
+        rows = hits or rows
+    if re.search(r"\bweekend\b", ql):
+        import datetime as _d
+        today = _d.date.today()
+        sat = today + _d.timedelta(days=(5 - today.weekday()) % 7)
+        wk = [e for e in rows if hasattr(e.get("start_at"), "date")
+              and sat - _d.timedelta(days=1) <= e["start_at"].date() <= sat + _d.timedelta(days=1)]
+        rows = wk or rows
+    rows = rows[:10]
+    if not rows:
+        return {"reply": "I don't see upcoming Indian events right now — check the Events page again soon.",
+                "cards": [], "provider": "events"}
+    base = settings.public_web_url.rstrip("/")
+    cards = []
+    for e in rows:
+        when = e["start_at"].strftime("%a %b %d, %I:%M %p").replace(" 0", " ") if hasattr(e.get("start_at"), "strftime") else ""
+        cards.append({"vertical": "events", "id": e.get("id"), "name": e.get("name"),
+                      "description": (e.get("description") or "")[:200],
+                      "address": e.get("address_full"), "city": e.get("city"), "state": e.get("state"),
+                      "lat": e.get("lat"), "lng": e.get("lng"), "phone": e.get("phone"),
+                      "website": e.get("website") or f"{base}/events", "cta_label": "Event details",
+                      "features": [x for x in (when, e.get("venue_name"), e.get("category")) if x]})
+    return {"reply": f"{note}Upcoming Indian events{where}, soonest first. 📅", "cards": cards, "provider": "events"}
+
+
 # --- festivals: "when is Diwali / how many days until Holi" -> a dated countdown + greeting, instead
 # of falling through to the month-only KB article.
 _FESTIVAL_WORDS = ("festival", "diwali", "deepavali", "holi", "navratri", "durga puja", "dussehra",
@@ -1184,8 +1391,32 @@ _WHEN_WORDS = ("when", "how many days", "days until", "days to", "date of", "wha
                "countdown", "upcoming")
 
 
+_FESTIVAL_NATIVE = {
+    "दिवाली": "diwali", "दीपावली": "diwali", "దీపావళి": "diwali", "होली": "holi", "హోళీ": "holi",
+    "హోలీ": "holi", "नवरात्रि": "navratri", "నవరాత్రి": "navratri", "दशहरा": "dussehra",
+    "దసరా": "dasara", "संक्रांति": "sankranti", "సంక్రాంతి": "sankranti", "पोंगल": "pongal",
+    "उगादि": "ugadi", "ఉగాది": "ugadi", "राखी": "rakhi", "रक्षाबंधन": "raksha bandhan",
+    "రాఖీ": "rakhi", "जन्माष्टमी": "janmashtami", "గణేష్ చతుర్థి": "ganesh chaturthi",
+    "गणेश चतुर्थी": "ganesh chaturthi", "वैसाखी": "vaisakhi", "बैसाखी": "baisakhi",
+    "शिवरात्रि": "shivaratri", "శివరాత్రి": "shivaratri", "ओणम": "onam", "ఓణం": "onam",
+    "करवा चौथ": "karva chauth", "धनतेरस": "dhanteras", "भाई दूज": "bhai dooj", "छठ": "chhath",
+}
+_WHEN_NATIVE = ("कब", "ఎప్పుడు", "कितने दिन", "ఎన్ని రోజులు")
+
+
+def _festival_english(query: str) -> str:
+    q = query or ""
+    for native, eng in _FESTIVAL_NATIVE.items():
+        if native in q:
+            q = q.replace(native, f" {eng} ")
+    for w in _WHEN_NATIVE:
+        if w in q:
+            q = q.replace(w, " when ")
+    return q
+
+
 def _is_festival_query(query: str) -> bool:
-    ql = (query or "").lower()
+    ql = _festival_english(query or "").lower()
     if not any(w in ql for w in _FESTIVAL_WORDS):
         return False
     return any(w in ql for w in _WHEN_WORDS) or "festival" in ql
@@ -1194,6 +1425,7 @@ def _is_festival_query(query: str) -> bool:
 def _festival_reply(query: str, filters: dict | None) -> dict:
     """Dated countdown + greeting for a festival query. Grounded in festivals.FESTIVAL_DATES."""
     from . import festivals
+    query = _festival_english(query)
     hit = festivals.find(query)
     if hit is None:                                          # 'upcoming festivals' with no named one
         up = festivals.upcoming(4)
@@ -1218,14 +1450,28 @@ def _festival_reply(query: str, filters: dict | None) -> dict:
 _H1B_WORDS = ("h-1b", "h1b", "h 1b", "visa sponsor", "sponsor visa", "sponsors visa",
               "visa sponsorship", "sponsoring employer", "who sponsors", "companies that sponsor")
 # Words to drop when guessing a company name from the query (word-based, so 'infosys' is preserved).
-_H1B_STOP = {"visa", "sponsor", "sponsors", "sponsoring", "sponsorship", "employer", "employers",
+_H1B_STOP = {"visa", "visas", "sponsor", "sponsors", "sponsoring", "sponsorship", "employer", "employers",
              "company", "companies", "hire", "hires", "hiring", "who", "that", "which", "for", "the",
              "top", "best", "list", "show", "find", "near", "indians", "indian", "people", "jobs",
-             "job", "and", "are", "any"}
+             "job", "and", "are", "any", "biggest", "largest", "most", "do", "does", "many",
+             "applications", "h-1b", "h1b"}
+
+
+_H1B_SPONSOR_HINTS = ("sponsor", "employer", "compan", "who hires", "hiring", "petition", "wage",
+                      "salary", "lca")
 
 
 def _is_h1b_query(query: str) -> bool:
-    return any(w in (query or "").lower() for w in _H1B_WORDS)
+    """A question about WHICH EMPLOYERS sponsor H-1Bs. News ("latest H-1B news") and explainers
+    ("difference between H-1B and L-1", "how does the H-1B lottery work") go elsewhere."""
+    ql = (query or "").lower()
+    if not any(w in ql for w in _H1B_WORDS):
+        return False
+    if _is_news_query(ql):
+        return False
+    if any(w in ql for w in _H1B_SPONSOR_HINTS):
+        return True
+    return not re.search(r"\b(what|how|why|difference|explain|rules?|lottery|cap|process|change)\b", ql)
 
 
 def _h1b_reply(query: str, filters: dict | None) -> dict:
@@ -1234,6 +1480,8 @@ def _h1b_reply(query: str, filters: dict | None) -> dict:
     _city, st = _extract_location(query)                   # robust "...in TX / in New Jersey" parsing
     words = [w for w in re.findall(r"[a-z][a-z&.]{2,}", (query or "").lower())
              if w not in _H1B_STOP]
+    state_words = {k for k, v in _STATE_NAMES.items() if v == st} if st else set()
+    words = [w for w in words if w not in state_words and w != (st or "").lower()]
     name = " ".join(words).strip() or None
     rows = h1b.search_sponsors(q=name, state=st, limit=12)
     if not rows and name and st:                           # too narrow -> widen
@@ -1356,12 +1604,20 @@ def _reply_impl(messages: list[dict], geo: dict | None = None, filters: dict | N
     # directly, before any "which city?" prompt or place search.
     if query and _is_movie_query(query):
         return _movies_reply(query, filters)
+    if query and _is_news_query(query):
+        return _news_reply(query, filters)
+    if query and _is_today_query(query):
+        return _today_reply(query, filters, geo)
+    if query and _is_qa_query(query):
+        return _qa_reply(query, filters)
     if query and _is_h1b_query(query):
         return _h1b_reply(query, filters)
-    if query and _is_festival_query(query):
-        return _festival_reply(query, filters)
+    if query and (_is_festival_query(query) or _is_festival_query(raw)):
+        return _festival_reply(query if _is_festival_query(query) else raw, filters)
     if query and _is_deal_query(query):
         return _deals_reply(query, filters, geo)
+    if query and _is_event_query(query):
+        return _events_reply(query, filters, geo)
     if _needs_location(messages, geo, filters):
         return {"reply": "Which city or area should I look in? For example: “Edison, NJ”, "
                 "“Jersey City”, or “Bay Area”.", "cards": [], "provider": "clarify"}

@@ -7,12 +7,12 @@ from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from ..config import settings
-from . import (account, addbiz, admin, admin_content, api, chat, community_web, errors, home, landing,
-               me, pages, portal, i18n, mapview, public, qa_web, reviews, shell, theme, today_web)
+from . import (account, addbiz, admin, admin_content, api, chat, community_web, errors, home, images,
+               landing, me, pages, portal, i18n, mapview, public, qa_web, reviews, shell, theme, today_web)
 from .pageviews import PageviewMiddleware
 from .security import SecurityHeadersMiddleware
 
-routes = [*home.routes, *account.routes, *addbiz.routes, *public.routes, *chat.routes, *landing.routes, *admin.routes, *admin_content.routes,
+routes = [*home.routes, *images.routes, *account.routes, *addbiz.routes, *public.routes, *chat.routes, *landing.routes, *admin.routes, *admin_content.routes,
           *portal.routes, *me.routes, *today_web.routes, *qa_web.routes, *api.routes, *pages.routes,
           *reviews.routes, *community_web.routes, *theme.routes, *mapview.routes, *i18n.routes,
           *shell.routes, *errors.routes]

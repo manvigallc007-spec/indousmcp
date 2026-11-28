@@ -12,12 +12,12 @@ import html
 import time
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.responses import HTMLResponse
 from starlette.routing import Route
 
 from .. import db, verticals
 from ..config import settings
-from . import cards, i18n, shell
+from . import cards, i18n, images, shell
 from .icons import cat_icon, icon
 
 _esc = lambda s: html.escape(str(s), quote=True) if s not in (None, "") else ""  # noqa: E731
@@ -86,8 +86,14 @@ def _categories() -> str:
             continue
         n = counts.get(v, 0)
         href = "/events" if v == "events" else f"/browse/{v}"
-        cells += (f"<a class='cat' href='{href}' style='--c:var(--cat-{v})'><span class='cat-ic'>{cat_icon(v, 24)}</span>"
-                  f"<b>{_esc(cfg['label'])}</b><span class='cat-n'>{n:,}</span></a>")
+        img = images.category_image(v)
+        if img:
+            cells += (f"<a class='cat cat-photo' href='{href}' style='--c:var(--cat-{v})'>"
+                      f"<img src='{img}' alt='' loading='lazy'><span class='cat-shade'></span>"
+                      f"<span class='cat-txt'><b>{_esc(cfg['label'])}</b><span class='cat-n'>{n:,} listings</span></span></a>")
+        else:
+            cells += (f"<a class='cat' href='{href}' style='--c:var(--cat-{v})'><span class='cat-ic'>{cat_icon(v, 24)}</span>"
+                      f"<b>{_esc(cfg['label'])}</b><span class='cat-n'>{n:,}</span></a>")
     cells += (f"<a class='cat cat-all' href='/browse'><span class='cat-ic'>{icon('layout', 24)}</span>"
               f"<b>{_esc(i18n.tr('nav_all_categories'))}</b><span class='cat-n'>{len(verticals.VERTICALS)} categories</span></a>")
     return f"<section class='sec cats'><div class='catgrid2'>{cells}</div></section>"
@@ -171,7 +177,11 @@ def _events(city: str, state: str) -> str:
             mon = dt.strftime("%b") if hasattr(dt, "strftime") else ""
             when = dt.strftime("%a · %I:%M %p").replace(" 0", " ") if hasattr(dt, "strftime") else ""
             loc = ", ".join(x for x in (e.get("venue_name"), e.get("city")) if x)
-            inner += (f"<a class='ecard' href='/events'><span class='e-date'><b>{day}</b><span>{mon}</span></span>"
+            eimg = images.event_image(e)
+            media = (f"<span class='e-img'><img src='{eimg}' alt='' loading='lazy'>"
+                     f"<span class='e-date'><b>{day}</b><span>{mon}</span></span></span>" if eimg else
+                     f"<span class='e-date'><b>{day}</b><span>{mon}</span></span>")
+            inner += (f"<a class='ecard' href='/events'>{media}"
                       f"<span class='e-body'><b>{_esc(e.get('name') or 'Event')}</b>"
                       f"<span class='muted'>{_esc(when)}{' · ' if when and loc else ''}{_esc(loc)}</span></span></a>")
         return _section("Events this week", "calendar", "/events", "All events", f"<div class='egrid'>{inner}</div>" if inner else "")
@@ -185,7 +195,10 @@ def _news() -> str:
         inner = ""
         if articles.enabled():
             for a in articles.latest(limit=2):
-                inner += (f"<a class='ncard lead' href='/article/{_esc(a['slug'])}'><span class='pill pill-brand'>Roundup</span>"
+                nimg = images.news_image()
+                inner += (f"<a class='ncard lead' href='/article/{_esc(a['slug'])}'>"
+                          + (f"<img class='n-img' src='{nimg}' alt='' loading='lazy'>" if nimg else "")
+                          + "<span class='pill pill-brand'>Roundup</span>"
                           f"<b>{_esc(a.get('title'))}</b><span class='muted'>{_esc((a.get('dek') or '')[:140])}</span></a>")
         for n in news.latest(limit=4):
             when = n["published_at"].strftime("%b %d") if hasattr(n.get("published_at"), "strftime") else ""
@@ -209,8 +222,11 @@ def _today_and_movies() -> str:
             parts.append(f"<b>{_esc(nf.get('emoji'))} {_esc(nf['name'])}</b> {when}")
         if tithi:
             parts.append(f"{_esc(tithi.replace(' (approx.)', ''))} <span class='muted'>(tithi, approx.)</span>")
+        fimg = images.festival_image(nf["name"] if nf else "")
         if parts:
-            today_card = (f"<a class='tcard' href='/today'><span class='pill pill-brand'>{icon('sun', 12)}Today</span>"
+            today_card = (f"<a class='tcard{' has-img' if fimg else ''}' href='/today'"
+                          + (f" style=\"--bg-img:url('{fimg}')\"" if fimg else "") + ">"
+                          f"<span class='pill pill-brand'>{icon('sun', 12)}Today</span>"
                           f"<span class='t-body'>{' · '.join(parts)}</span><span class='muted'>Your daily briefing →</span></a>")
     except Exception:
         pass
@@ -260,6 +276,30 @@ def _body(city: str, state: str) -> str:
             + _events(city, state) + _news() + _today_and_movies() + _owner_banner())
 
 
+_STRIP_CACHE: dict[tuple, tuple[float, str]] = {}
+
+
+def strips(city: str, state: str) -> str:
+    """The picture strips under the chat on "/": categories, deals, events, news, new businesses, and a
+    way into /explore. Cached per (city, language); never raises."""
+    key = (city.lower(), state, i18n.lang())
+    now = time.time()
+    hit = _STRIP_CACHE.get(key)
+    if hit and now - hit[0] < _TTL:
+        return hit[1]
+    try:
+        body = (_categories() + _deals(city, state) + _events(city, state) + _news()
+                + _new_businesses(city, state)
+                + f"<p class='more-explore'><a class='btn btn-ghost' href='/explore'>{icon('sparkles', 16)}"
+                  "Explore everything — categories, deals, events, news, movies</a></p>")
+    except Exception:
+        body = ""
+    if len(_STRIP_CACHE) > 200:
+        _STRIP_CACHE.clear()
+    _STRIP_CACHE[key] = (now, body)
+    return body
+
+
 def home(request: Request) -> HTMLResponse:
     v = shell.viewer()
     city, state = v.get("city", ""), v.get("state", "")
@@ -281,18 +321,11 @@ def home(request: Request) -> HTMLResponse:
             f"doctors, salons, events and deals near you across the USA, or ask {settings.assistant_name}.")
     import json
     jsonld = json.dumps([
-        {"@context": "https://schema.org", "@type": "WebSite", "name": settings.platform_name, "url": base + "/",
-         "potentialAction": {"@type": "SearchAction", "target": f"{base}/find?q={{search_term_string}}",
-                             "query-input": "required name=search_term_string"}},
-        {"@context": "https://schema.org", "@type": "Organization", "name": settings.platform_name,
-         "url": base + "/", "logo": base + "/logo"},
+        {"@context": "https://schema.org", "@type": "CollectionPage", "name": f"Explore {settings.platform_name}",
+         "url": base + "/explore", "isPartOf": {"@type": "WebSite", "name": settings.platform_name, "url": base + "/"}},
     ], ensure_ascii=False)
-    return shell.page(f"{settings.platform_name} — {settings.platform_tagline}", body, desc=desc,
-                      canonical=base + "/", jsonld=jsonld, css=CSS, active="/", header_search=False)
-
-
-def explore_redirect(request: Request) -> RedirectResponse:
-    return RedirectResponse("/", status_code=301)
+    return shell.page(f"Explore Indian America · {settings.platform_name}", body, desc=desc,
+                      canonical=base + "/explore", jsonld=jsonld, css=CSS, active="/explore", header_search=False)
 
 
 CSS = cards.CSS + """
@@ -314,6 +347,25 @@ CSS = cards.CSS + """
  .cat-ic{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 12%,var(--panel))}
  .cat b{font-size:14.5px} .cat-n{font-size:12.5px;color:var(--muted)}
  .cat-all{border-style:dashed}
+ .cat-photo{position:relative;overflow:hidden;padding:0;aspect-ratio:4/3;justify-content:flex-end;align-items:stretch;border:0}
+ .cat-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .35s}
+ .cat-photo:hover img{transform:scale(1.06)}
+ .cat-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 35%,rgba(0,0,0,.72))}
+ .cat-txt{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:12px 14px;text-align:left}
+ .cat-photo b{color:var(--on-photo);font-size:15.5px;text-shadow:0 1px 3px rgba(0,0,0,.5)}
+ .cat-photo .cat-n{color:var(--on-photo-2);font-size:12.5px}
+ .cat-photo:hover{box-shadow:var(--shadow-4)}
+ .e-img{position:relative;width:92px;height:72px;border-radius:12px;overflow:hidden;flex:0 0 auto;background:var(--panel-2)}
+ .e-img img{width:100%;height:100%;object-fit:cover;display:block}
+ .e-img .e-date{position:absolute;left:6px;top:6px;width:40px;height:40px;border-radius:10px;background:var(--photo-chip);
+   color:var(--photo-chip-ink)}
+ .e-img .e-date b{font-size:16px;color:var(--photo-chip-ink)} .e-img .e-date span{font-size:9.5px;color:var(--photo-chip-ink)}
+ .n-img{width:calc(100% + 32px);margin:-14px -16px 4px;aspect-ratio:16/8;object-fit:cover;border-radius:var(--r-lg) var(--r-lg) 0 0;display:block}
+ .ncard.lead{overflow:hidden}
+ .tcard.has-img{position:relative;color:var(--on-photo);background:linear-gradient(180deg,rgba(20,12,4,.35),rgba(20,12,4,.82)),var(--bg-img) center/cover;
+   border:0;min-height:190px;justify-content:flex-end}
+ .tcard.has-img .muted{color:var(--on-photo-2)} .tcard.has-img .t-body b{color:var(--on-photo)}
+ .more-explore{text-align:center;margin:26px 0 8px}
  .dgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
  .dcard{display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-xl);overflow:hidden;
    color:var(--ink);text-decoration:none;transition:.15s}
@@ -341,7 +393,7 @@ CSS = cards.CSS + """
  .ncard .muted{font-size:13px} .ncard.lead{grid-row:span 2;background:var(--brand-tint);border-color:var(--brand-tint-2)}
  .ncard .pill{align-self:flex-start;padding:3px 8px;font-size:11.5px}
  .twocol{display:grid;grid-template-columns:1fr 2fr;gap:18px;align-items:start}
- .tcard{display:flex;flex-direction:column;gap:8px;background:linear-gradient(135deg,var(--brand-tint),var(--warm-tint));border:1px solid var(--warm-line);
+ .tcard{--bg-img:none;display:flex;flex-direction:column;gap:8px;background:linear-gradient(135deg,var(--brand-tint),var(--warm-tint));border:1px solid var(--warm-line);
    border-radius:var(--r-xl);padding:18px;color:var(--ink);text-decoration:none;min-height:150px}
  .tcard .pill{align-self:flex-start} .t-body{font-size:16px;line-height:1.45}
  .mvwrap .sec-h{margin-bottom:10px}
@@ -361,7 +413,4 @@ CSS = cards.CSS + """
    .ncard.lead{grid-row:auto}.mvrow{grid-template-columns:repeat(3,1fr)}.obanner{padding:22px 18px}.ob-stats{grid-template-columns:1fr 1fr}}
 """
 
-routes = [
-    Route("/", home, methods=["GET"]),
-    Route("/explore", explore_redirect, methods=["GET"]),
-]
+routes = [Route("/explore", home, methods=["GET"])]

@@ -19,12 +19,12 @@ def _canonical(html_text: str) -> str | None:
 
 
 def test_explore_canonicalizes_to_itself_not_home():
-    # /explore was a second, near-duplicate landing page. The dashboard homepage replaced it, so it
-    # now 301s to "/" -- one URL, one canonical, nothing for Search Console to be confused about.
-    r = _client.get("/explore", follow_redirects=False)
-    assert r.status_code == 301 and r.headers["location"] == "/"
-    home = _client.get("/")
-    assert _canonical(home.text) == f"{_BASE}/"
+    # /explore (the picture dashboard) and / (the chat) are different pages: each must name itself as
+    # canonical, never the other (the old bug was /explore pointing at "/").
+    r = _client.get("/explore")
+    assert r.status_code == 200
+    assert _canonical(r.text) == f"{_BASE}/explore"
+    assert _canonical(_client.get("/").text) == f"{_BASE}/"
 
 
 def test_home_canonicalizes_to_itself():

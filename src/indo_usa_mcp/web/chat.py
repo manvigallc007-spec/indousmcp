@@ -15,7 +15,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, St
 from starlette.routing import Route
 
 from .. import assistant, flyer, verticals
-from . import i18n, mapview, shell
+from . import home, i18n, images, mapview, shell
 from ..config import settings
 from .auth import portal_email
 from .common import analytics_tag, tabbar_html
@@ -49,14 +49,14 @@ _SUGGESTIONS = [
 _CAT_ICON = {"restaurants": "🍛", "temples": "🛕", "groceries": "🛒", "professionals": "🩺",
              "salons": "💇", "events": "🎉", "apparel": "👗", "sweets": "🍬", "studios": "🧘",
              "services": "💸", "community": "🤝", "legal": "⚖️", "education": "📚",
-             "realestate": "🏡", "finance": "🧾", "movies": "🎬", "employers": "💼", "deals": "🎟"}
+             "realestate": "🏡", "finance": "🧾", "movies": "🎬", "employers": "💼", "deals": "🎟", "news": "📰", "qa": "💬"}
 # Category identity colours. These are design-system TOKENS, not literals, so each category
 # gets a hue that stays readable in dark mode too (see --cat-* in web/theme.py). They are
 # emitted into inline styles and assigned from JS, both of which resolve var() fine.
 _CAT_COLOR = {k: f"var(--cat-{k})" for k in (
     "restaurants", "temples", "groceries", "professionals", "salons", "events", "apparel",
     "sweets", "studios", "services", "community", "legal", "education", "realestate",
-    "finance", "movies", "employers", "deals")}
+    "finance", "movies", "employers", "deals", "news", "qa")}
 # One-line descriptor per category — the shared "identity" used on cards/headers everywhere.
 _CAT_BLURB = {"restaurants": "Dosa, biryani, thali & more", "temples": "Hindu · Sikh · Jain",
               "groceries": "Spices, produce, frozen", "professionals": "Doctors, dentists, clinics",
@@ -147,7 +147,9 @@ __SHELLCSS__
 .fchip.loc{color:var(--brand);border-color:var(--warm-line)}
 #log{flex:1;overflow-y:auto;scroll-behavior:smooth}
 .wrap{max-width:820px;margin:0 auto;padding:22px 18px 10px;width:100%}
-.welcome{max-width:660px;margin:7vh auto 0;padding:0 20px;text-align:center}
+.welcome{max-width:660px;margin:3vh auto 0;padding:0 20px;text-align:center}
+.hdr{width:100%;flex:0 0 auto}
+.hero-avatar img{width:52px;height:52px;border-radius:14px;display:block}
 .hero-avatar{width:76px;height:76px;border-radius:22px;margin:0 auto 18px;display:grid;
  place-items:center;font-size:38px;background:linear-gradient(135deg,var(--warm-1),var(--warm-2));box-shadow:0 10px 30px var(--ring)}
 .welcome h1{font-size:30px;line-height:1.2;margin:0 0 10px;letter-spacing:-.01em}
@@ -156,6 +158,19 @@ __SHELLCSS__
  border-radius:24px;padding:28px 26px 24px;margin:0 0 20px}
 .herocard h1{margin:0 0 8px} .herocard .heroSub{color:var(--warm-ink);margin:0}
 .herocard .hero-avatar{margin-bottom:16px}
+.herocard.has-photo{position:relative;overflow:hidden;border:0;color:var(--on-photo);padding:44px 26px 34px;min-height:250px;
+ display:flex;flex-direction:column;justify-content:flex-end;box-shadow:0 18px 40px rgba(60,30,5,.22)}
+.herobg{position:absolute;inset:0;z-index:0;--hbt:30s}
+.herobg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;animation:hbfade var(--hbt) infinite}
+.herobg img:first-child{opacity:1}
+.herobg::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(25,12,2,.25) 0%,rgba(25,12,2,.78) 100%)}
+.herocard.has-photo>*:not(.herobg){position:relative;z-index:1}
+.herocard.has-photo h1{color:var(--on-photo);text-shadow:0 2px 12px rgba(0,0,0,.45)}
+.herocard.has-photo .heroSub{color:var(--on-photo-2)!important;text-shadow:0 1px 6px rgba(0,0,0,.5)}
+.herocard.has-photo .hero-avatar{background:rgba(255,255,255,.18);backdrop-filter:blur(4px);box-shadow:none}
+.cstrips{width:min(1140px,94vw);position:relative;left:50%;transform:translateX(-50%);text-align:left;margin-top:30px;
+ border-top:1px solid var(--line);padding-top:6px}
+__STRIPCSS__
 .disclaimer-note{background:var(--warn-tint);border:1px solid var(--warm-line);border-radius:12px;color:var(--warn) !important;
  font-size:13.5px !important;line-height:1.5;padding:10px 14px;margin:0 auto 20px !important;max-width:560px}
 .chips{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
@@ -237,6 +252,7 @@ __SHELLCSS__
    is a 100dvh flex column whose bar is a static child, so that reservation would leave 58px
    of dead space under the composer. Page styles load after /theme.css, so this wins. */
 @media(max-width:760px){body{padding-bottom:0}}
+@media (prefers-reduced-motion: reduce){.herobg img{animation:none}}
 @media(max-width:680px){.welcome{margin-top:4vh}.welcome h1{font-size:25px}.welcome p{font-size:16px}
  #mic{display:none}.voicebtn{padding:0 14px}}
 .fups{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
@@ -268,8 +284,8 @@ __HEADER__
 __SKIPLINK__
 <main id="log"><div class="wrap" id="thread" aria-live="polite" aria-atomic="false">
  <section id="welcome" class="welcome">
-  <div class="herocard">
-   <div class="hero-avatar">🪷</div>
+  <div class="herocard__HEROCLS__">__HEROBG__
+   <div class="hero-avatar"><img src="/logo" alt="" width="52" height="52"></div>
    <h1>Namaste! I'm __ANAME__ — that means “friend”.</h1>
    <p class="heroSub">Your desi friend for finding Indian America — restaurants, groceries, temples,
     events, movies, doctors and more across the USA. Tell me what you want and roughly where.</p>
@@ -281,6 +297,7 @@ __SKIPLINK__
   <a class="browsecat" href="/browse">🗂️ <span class="browselink-t">Browse by category</span></a>
   <p class="browselink" style="margin-top:4px"><a href="/add-business">🏪 <span>List your business free</span></a> · <a href="/about">About __PLAT__</a></p>
   <p class="disclaim" style="margin-top:14px;font-size:13px;color:var(--muted)">Information only — <a href='/terms'>verify before relying</a> · <a href='/about'>About</a> · <a href='/faq'>FAQ</a></p>
+  <div class="cstrips">__STRIPS__</div>
  </section>
 </div></main>
 <div id="convobar" class="convobar" style="display:none">
@@ -302,6 +319,7 @@ __SKIPLINK__
  <div class="hint">__ANAME__ searches a live directory · <b>info only — verify independently</b> · Enter to send</div>
 </form>
 __TABBAR__
+__SHELLJS__
 <script>
 const ICON=__ICONS__, COLOR=__COLORS__;
 const TTS_PROVIDER="__TTS__";  // "browser" today; a paid native-voice provider can hook in via speak()
@@ -789,7 +807,21 @@ def chat_page(request: Request) -> HTMLResponse:
         'title="Upload an event or business flyer" aria-label="Upload a flyer">📎</button>'
         '<input type="file" id="flyerfile" accept="image/jpeg,image/png,image/webp" style="display:none">'
         if settings.flyer_uploads_enabled else "")
-    og_url = base + "/chat"
+    og_url = base + "/"          # the chat is the homepage
+    heroes = images.hero_images()
+    hero_bg = ""
+    if heroes:
+        step = 6
+        hero_bg = (f"<div class='herobg' style='--hbt:{step * len(heroes)}s' aria-hidden='true'>"
+                   + "".join(f"<img src='{h}' alt='' style='animation-delay:{i * step}s'"
+                             + (" fetchpriority='high'" if i == 0 else " loading='lazy'") + ">"
+                             for i, h in enumerate(heroes))
+                   + "</div>")
+        n = len(heroes)
+        # one keyframe set sized to the number of photos: fade in, hold, fade out
+        hold = 100 / n
+        hero_bg += ("<style>@keyframes hbfade{0%{opacity:0}" + f"{hold * .15:.1f}%{{opacity:1}}{hold:.1f}%{{opacity:1}}"
+                    f"{hold * 1.15:.1f}%{{opacity:0}}100%{{opacity:0}}}}</style>")
     og_img = f"{base}/og.png"    # raster card (SVG OG images don't render on FB/LinkedIn/WhatsApp/X)
     aname_raw = settings.assistant_name
     og_desc = (f"{settings.platform_name} — your guide to Indian America. Find Indian restaurants, "
@@ -822,10 +854,14 @@ def chat_page(request: Request) -> HTMLResponse:
         "__KEYWORDS__": html.escape(_KEYWORDS),
         "__GA__": analytics_tag(),
         "__THEMEHEAD__": head_tags(), "__THEMEBTN__": theme_toggle(),
-        "__SKIPLINK__": skip_link("#log"), "__LANG__": i18n.html_lang(), "__TABBAR__": tabbar_html("/chat", static=True),
+        "__SKIPLINK__": skip_link("#log"), "__LANG__": i18n.html_lang(), "__TABBAR__": tabbar_html("/", static=True),
                 "__MAPHEAD__": mapview.head_tags(),
-        "__HEADER__": shell.header_html("/chat"),
+        "__HEADER__": shell.header_html("/", search=False),     # the chat box IS the search here
+        "__HEROBG__": hero_bg, "__HEROCLS__": " has-photo" if hero_bg else "",
+        "__STRIPS__": home.strips(shell.viewer().get("city", ""), shell.viewer().get("state", "")),
+        "__STRIPCSS__": home.CSS,
         "__SHELLCSS__": shell.CSS,
+        "__SHELLJS__": shell.JS,
     }
     doc = _CHAT_HTML
     for k, v in repl.items():
@@ -842,6 +878,15 @@ def _augment(result: dict, query: str = "", filters: dict | None = None,
     fix to panning or pin behaviour lands everywhere at once. Never raises into the response.
     """
     cards = result.get("cards") or []
+    for c in cards:
+        if isinstance(c, dict) and not c.get("photo_url"):
+            v = c.get("vertical")
+            c["photo_url"] = (images.event_image(c) if v == "events" else
+                              images.news_image() if v == "news" else
+                              images.category_image("community") if v == "qa" else
+                              images.category_image(v))
+            if c["photo_url"]:
+                c["photo_stock"] = True
     try:
         cfg = mapview.config(cards, (cards[0].get("vertical") if cards else "") or "restaurants")
         if cfg:
@@ -1059,12 +1104,14 @@ async def chat_flyer(request: Request) -> JSONResponse:
                                   f"Review and confirm the details here: {link}", "link": link})
 
 
-def _chat_redirect_unused(request: Request) -> RedirectResponse:
-    return RedirectResponse("/", status_code=308)   # chat moved to the homepage; keep old links
+def chat_redirect(request: Request) -> RedirectResponse:
+    q = str(request.url.query)
+    return RedirectResponse("/" + (f"?{q}" if q else ""), status_code=301)
 
 
 routes = [
-    Route("/chat", chat_page, methods=["GET"]),
+    Route("/", chat_page, methods=["GET"]),           # the chatbot is the homepage
+    Route("/chat", chat_redirect, methods=["GET"]),
     Route("/chat/api", chat_api, methods=["POST"]),
     Route("/chat/stream", chat_stream, methods=["POST"]),
     Route("/chat/contribute", chat_contribute, methods=["POST"]),

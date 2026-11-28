@@ -83,10 +83,10 @@ def test_city_is_remembered_from_the_search_box():
     c = TestClient(app)
     r = c.get("/find?q=biryani&where=Irving, TX")
     assert r.status_code == 200 and "na_city=Irving|TX" in r.headers.get("set-cookie", "")
-    home = c.get("/").text
-    assert "Showing <b>Irving, TX</b>" in home and "value='Irving, TX'" in home
+    explore = c.get("/explore").text
+    assert "Showing <b>Irving, TX</b>" in explore and "value='Irving, TX'" in explore
     c.get("/loc?clear=1&next=/", follow_redirects=False)
-    assert "Showing <b>" not in TestClient(app).get("/").text
+    assert "Showing <b>" not in TestClient(app).get("/explore").text
 
 
 def test_loc_rejects_open_redirect():
@@ -95,23 +95,27 @@ def test_loc_rejects_open_redirect():
 
 
 def test_homepage_is_a_dashboard():
-    t = TestClient(app).get("/").text
+    t = TestClient(app).get("/explore").text
     assert "Find Indian America" in t and "catgrid2" in t
     assert "Own an Indian business?" in t
-    assert "<title>Namaste America" in t and '"SearchAction"' in t
-    assert "/chat/api" not in t                                                     # the chat lives at /chat
+    assert '"CollectionPage"' in t and "/chat/api" not in t
+    home = TestClient(app).get("/").text
+    assert "/chat/api" in home and "dost-fab'" not in home.split("</header>")[1].split("<script")[0]
 
 
 def test_every_coupon_on_the_homepage_links_to_dealsbanana(monkeypatch):
     from indo_usa_mcp import owner_content
     from indo_usa_mcp.web import home
     home._CACHE.clear()
+    home._STRIP_CACHE.clear()
     monkeypatch.setattr(owner_content, "live_offers", lambda **k: [{
         "partner": True, "url": "https://dealsbanana.com/deal/zz?utm_source=namasteamerica", "title": "ZZ Free Dosa",
         "name": "ZZ Cafe", "city": "Irving", "state": "TX", "is_free": True, "external_id": "zz", "source": "zz"}])
-    t = TestClient(app).get("/").text
+    for path in ("/explore", "/"):
+        t = TestClient(app).get(path).text
+        assert "ZZ Free Dosa" in t and "href='https://dealsbanana.com/deal/zz?utm_source=namasteamerica'" in t, path
     home._CACHE.clear()
-    assert "ZZ Free Dosa" in t and "href='https://dealsbanana.com/deal/zz?utm_source=namasteamerica'" in t
+    home._STRIP_CACHE.clear()
 
 
 # ------------------------------------------------------------------------------- accounts
@@ -144,7 +148,7 @@ def test_old_account_urls_redirect_to_the_new_ones():
     c = TestClient(app)
     for old, new in (("/portal/login", "/login"), ("/portal/register", "/signup"), ("/me", "/account"),
                      ("/portal", "/account/business"), ("/me/login", "/login"), ("/submit", "/add-business"),
-                     ("/portal/add", "/add-business"), ("/explore", "/")):
+                     ("/portal/add", "/add-business"), ("/chat", "/")):
         assert c.get(old, follow_redirects=False).headers["location"] == new, old
 
 

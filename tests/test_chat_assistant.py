@@ -121,14 +121,14 @@ def test_chat_page_renders():
 
 
 def test_home_is_chatbot_directory_secondary():
-    # 2026 redesign: the homepage is the directory dashboard; Dost lives at /chat and floats on every page.
     c = TestClient(app, follow_redirects=False)
     home = c.get("/")
-    assert home.status_code == 200 and "/find" in home.text and "/browse" in home.text
-    assert "dost-fab" in home.text and "href='/chat'" in home.text        # floating Ask Dost button
-    chat = c.get("/chat")
-    assert chat.status_code == 200 and "chat/api" in chat.text
-    assert c.get("/explore").status_code == 301
+    assert home.status_code == 200 and "chat/api" in home.text   # homepage IS the chatbot
+    assert "href='/explore'" in home.text and "/browse" in home.text   # the directory is linked (secondary)
+    assert 'class="cstrips"' in home.text                        # picture strips under the chat
+    r = c.get("/chat?q=dosa")
+    assert r.status_code == 301 and r.headers["location"] == "/?q=dosa"   # old links + deep links kept
+    assert c.get("/explore").status_code == 200
 
 
 def test_chat_page_is_dost_branded_with_meaning_and_jsonld():

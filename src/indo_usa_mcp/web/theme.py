@@ -68,6 +68,8 @@ LIGHT: dict[str, str] = {
     "--ok": "#137333", "--ok-tint": "#e7f6ec", "--warn": "#b45309", "--warn-tint": "#fff4e5",
     "--err": "#c5221f", "--err-tint": "#fdecec", "--info": "#1565c0", "--info-tint": "#e8f0fe",
     "--star": "#a36907", "--on-status": "#fff", "--map-ground": "#e8eef2",
+    # over photos (a dark scrim is always behind it, in either theme)
+    "--on-photo": "#fff", "--on-photo-2": "#ffffffe0", "--photo-chip": "#fffffff0", "--photo-chip-ink": "#5a1a7a",
     # effects — shadows are warm-tinted so they sit naturally on the cream page
     "--ring": "#e07a2233", "--ring-accent": "#1b7f4f2e",
     "--shadow-1": "0 1px 2px rgba(60,35,10,.05)", "--shadow-2": "0 4px 14px rgba(60,35,10,.06)",
@@ -94,6 +96,7 @@ DARK: dict[str, str] = {
     "--ok": "#4ade80", "--ok-tint": "#122a1c", "--warn": "#fbbf5c", "--warn-tint": "#2e2314",
     "--err": "#f87171", "--err-tint": "#2f1717", "--info": "#7cb2f5", "--info-tint": "#16233a",
     "--star": "#fbbf24", "--on-status": "#1a1512", "--map-ground": "#2a2f34",
+    "--on-photo": "#fff", "--on-photo-2": "#ffffffe0", "--photo-chip": "#fffffff0", "--photo-chip-ink": "#5a1a7a",
     "--ring": "#f5a04a40", "--ring-accent": "#4ec98a40",
     "--shadow-1": "0 1px 2px rgba(0,0,0,.5)", "--shadow-2": "0 4px 14px rgba(0,0,0,.45)",
     "--shadow-3": "0 8px 22px rgba(0,0,0,.55)", "--shadow-4": "0 14px 44px rgba(0,0,0,.6)",
@@ -114,6 +117,7 @@ CATEGORY_HUES: dict[str, tuple[str, str]] = {          # category -> (light, dar
     "education": ("#008577", "#00c9ad"), "realestate": ("#8d6e63", "#c49e8c"),
     "finance": ("#546e7a", "#8badc0"), "movies": ("#7b1fa2", "#b45fe0"),
     "employers": ("#455a64", "#8aa6b8"), "deals": ("#b3261e", "#f07167"),
+    "news": ("#0b6e8f", "#2fa8cf"), "qa": ("#7a4a12", "#d89a4a"),
 }
 
 for _cat, (_l, _d) in CATEGORY_HUES.items():

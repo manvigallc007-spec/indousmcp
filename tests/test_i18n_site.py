@@ -127,8 +127,8 @@ def test_the_mobile_tab_bar_follows_the_language():
     c.get("/lang/te?next=/browse")
     t = c.get("/browse").text
     bar = t[t.index("class='tabbar"):]
-    assert "హోమ్" in t
-    assert "ఈరోజు" in bar and "మరిన్ని" in bar             # Today + More, translated
+    assert "అడగండి" in bar and "అన్వేషించండి" in bar      # Ask + Explore, translated
+    assert "డీల్స్" in bar
 
 
 def test_the_more_sheet_offers_the_language_switcher_on_mobile():
