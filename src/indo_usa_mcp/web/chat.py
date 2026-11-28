@@ -15,10 +15,10 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, St
 from starlette.routing import Route
 
 from .. import assistant, flyer, verticals
-from . import homeportal, i18n, mapview
+from . import i18n, mapview, shell
 from ..config import settings
 from .auth import portal_email
-from .common import NAV_ITEMS, analytics_tag, tabbar_html
+from .common import analytics_tag, tabbar_html
 from .theme import head_tags, skip_link, theme_toggle
 
 # --- tiny in-memory per-IP rate limiter (abuse guard; LLM calls cost CPU or money) ---
@@ -92,7 +92,7 @@ _CHAT_HTML = """<!doctype html><html lang="__LANG__"><head>
 <link rel="canonical" href="__OGURL__">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#e8772e" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#b4530f" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
 __THEMEHEAD__
 __MAPHEAD__
@@ -106,8 +106,8 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-s
  color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;
  line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 a{color:var(--brand);text-decoration:none}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;
- background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.chatbar{display:flex;justify-content:flex-end;padding:8px 20px;background:var(--panel);border-bottom:1px solid var(--line-3)}
+__SHELLCSS__
 .brand{display:flex;align-items:center;gap:11px;color:var(--ink)}
 .brand .logo{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;
  background:linear-gradient(135deg,var(--warm-1),var(--warm-2));font-size:24px}
@@ -253,21 +253,18 @@ a{color:var(--brand);text-decoration:none}
 .cmp td:first-child{font-weight:700;color:var(--ink)}
 .cmp .y{color:var(--ok);font-weight:600}.cmp .n{color:var(--muted)}
 .ansmap{margin-top:12px}
-__PORTALCSS__
 </style></head><body>
-<header class="topbar">
- <a class="brand" href="/"><img class="brandlogo" src="/logo" alt="__PLAT__"><span><b>__PLAT__</b><i>__PTAG__</i></span></a>
- <nav class="topnav">__TOPNAV__</nav>
+__HEADER__
+<div class="chatbar">
  <div class="actions">
   <select id="lang" class="langsel" onchange="setLang(this.value)" aria-label="Language">
    <option value="en">English</option><option value="hi">हिंदी</option><option value="te">తెలుగు</option>
   </select>
   <button class="iconbtn" id="spk" type="button" onclick="toggleSpeak()" title="Read answers aloud" aria-label="Toggle voice">🔊</button>
-  __THEMEBTN__
   <button class="newchat" onclick="newChat()" aria-label="Start a new chat">✎ New chat</button>
   <span class="status"><span class="dot"></span>__MODE__</span>
  </div>
-</header>
+</div>
 __SKIPLINK__
 <main id="log"><div class="wrap" id="thread" aria-live="polite" aria-atomic="false">
  <section id="welcome" class="welcome">
@@ -282,18 +279,8 @@ __SKIPLINK__
   <button class="voicecta" onclick="startConvo()">🎙️ <span class="voicebtn-t">Talk to Dost</span></button>
   <p class="voicetip">Hands-free voice — speak in English, हिंदी or తెలుగు</p>
   <a class="browsecat" href="/browse">🗂️ <span class="browselink-t">Browse by category</span></a>
-  <p class="browselink" style="margin-top:4px"><a href="/for-business">🏪 <span>List your business free</span></a> · <a href="/about">About __PLAT__</a></p>
-  __PORTAL__
-  <footer class="homefoot">
-   <p class="disclaim">Free directory for the Indian-from-India community in the USA · information
-    only — <a href="/terms">verify before relying</a>.</p>
-   <nav class="footnav">
-    <a href="/about">About us</a> · <a href="/articles">News roundups</a> · <a href="/news">Headlines</a> · <a href="/for-business">List your business</a> ·
-    <a href="/insights">Insights</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> ·
-    <a href="/contact">Contact</a> · <a href="/faq">FAQ</a>
-   </nav>
-   <p class="copyr">© __PLAT__ · Built for people &amp; AI · Data from OpenStreetMap (ODbL) &amp; Wikidata (CC0)</p>
-  </footer>
+  <p class="browselink" style="margin-top:4px"><a href="/add-business">🏪 <span>List your business free</span></a> · <a href="/about">About __PLAT__</a></p>
+  <p class="disclaim" style="margin-top:14px;font-size:13px;color:var(--muted)">Information only — <a href='/terms'>verify before relying</a> · <a href='/about'>About</a> · <a href='/faq'>FAQ</a></p>
  </section>
 </div></main>
 <div id="convobar" class="convobar" style="display:none">
@@ -739,7 +726,7 @@ if(flyerFile){flyerFile.addEventListener('change',function(){
   fetch('/chat/flyer',{method:'POST',body:fd}).then(r=>r.json().then(d=>({status:r.status,d:d})))
     .then(function(res){content.innerHTML='';
       content.appendChild(el('div','bubble',res.d.reply||'Something went wrong.'));
-      if(res.d.needs_login){const a=el('a','addcta','Sign in →');a.href='/portal/login';content.appendChild(a);}
+      if(res.d.needs_login){const a=el('a','addcta','Sign in →');a.href='/login';content.appendChild(a);}
       else if(res.d.link){const a=el('a','addcta','Review & confirm →');a.href=res.d.link;content.appendChild(a);}
       scroll();})
     .catch(function(){content.innerHTML='';
@@ -751,24 +738,6 @@ ta.focus();
 // Deep-link / SEO SearchAction: /chat?q=... prefills and runs the search automatically.
 (function(){var q=new URLSearchParams(location.search).get('q');if(q&&q.trim()){send(q.trim(),false);}})();
 </script></body></html>"""
-
-
-_PORTAL_CACHE: dict[str, float | str] = {"html": "", "at": 0.0}
-_PORTAL_TTL = 180  # seconds — the homepage is the busiest page; the portal changes slowly
-
-
-def _portal_html() -> str:
-    """The daily-portal feed below the hero, cached briefly so the busiest page doesn't re-run ~12
-    queries per hit. Never breaks the homepage — any error yields nothing."""
-    now = time.time()
-    if _PORTAL_CACHE["html"] and now - float(_PORTAL_CACHE["at"]) < _PORTAL_TTL:
-        return str(_PORTAL_CACHE["html"])
-    try:
-        html_out = homeportal.render()
-    except Exception:
-        html_out = ""
-    _PORTAL_CACHE["html"], _PORTAL_CACHE["at"] = html_out, now
-    return html_out
 
 
 def chat_page(request: Request) -> HTMLResponse:
@@ -820,7 +789,7 @@ def chat_page(request: Request) -> HTMLResponse:
         'title="Upload an event or business flyer" aria-label="Upload a flyer">📎</button>'
         '<input type="file" id="flyerfile" accept="image/jpeg,image/png,image/webp" style="display:none">'
         if settings.flyer_uploads_enabled else "")
-    og_url = base + "/"          # the chatbot is the homepage now
+    og_url = base + "/chat"
     og_img = f"{base}/og.png"    # raster card (SVG OG images don't render on FB/LinkedIn/WhatsApp/X)
     aname_raw = settings.assistant_name
     og_desc = (f"{settings.platform_name} — your guide to Indian America. Find Indian restaurants, "
@@ -853,13 +822,10 @@ def chat_page(request: Request) -> HTMLResponse:
         "__KEYWORDS__": html.escape(_KEYWORDS),
         "__GA__": analytics_tag(),
         "__THEMEHEAD__": head_tags(), "__THEMEBTN__": theme_toggle(),
-        "__SKIPLINK__": skip_link("#log"), "__LANG__": i18n.html_lang(), "__TABBAR__": tabbar_html("/", static=True),
-        "__PORTAL__": _portal_html(),
-        "__PORTALCSS__": homeportal.CSS,
-        "__MAPHEAD__": mapview.head_tags(),
-        "__TOPNAV__": "".join(
-            f'<a href="{h}">{html.escape(lbl)}</a>' for h, lbl in NAV_ITEMS
-            if h not in ("/", "/chat")),   # skip self-referential Home / Ask-Dost on the homepage
+        "__SKIPLINK__": skip_link("#log"), "__LANG__": i18n.html_lang(), "__TABBAR__": tabbar_html("/chat", static=True),
+                "__MAPHEAD__": mapview.head_tags(),
+        "__HEADER__": shell.header_html("/chat"),
+        "__SHELLCSS__": shell.CSS,
     }
     doc = _CHAT_HTML
     for k, v in repl.items():
@@ -1093,13 +1059,12 @@ async def chat_flyer(request: Request) -> JSONResponse:
                                   f"Review and confirm the details here: {link}", "link": link})
 
 
-def chat_redirect(request: Request) -> RedirectResponse:
+def _chat_redirect_unused(request: Request) -> RedirectResponse:
     return RedirectResponse("/", status_code=308)   # chat moved to the homepage; keep old links
 
 
 routes = [
-    Route("/", chat_page, methods=["GET"]),          # the chatbot is the primary homepage
-    Route("/chat", chat_redirect, methods=["GET"]),  # legacy path -> /
+    Route("/chat", chat_page, methods=["GET"]),
     Route("/chat/api", chat_api, methods=["POST"]),
     Route("/chat/stream", chat_stream, methods=["POST"]),
     Route("/chat/contribute", chat_contribute, methods=["POST"]),

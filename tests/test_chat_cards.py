@@ -37,19 +37,17 @@ def test_attach_photos_survives_db_error(monkeypatch):
 
 
 def test_chat_homepage_renders_photo_card_code():
-    r = TestClient(app).get("/")
+    r = TestClient(app).get("/chat")
     assert r.status_code == 200
     assert "lc-photo" in r.text                 # the card photo CSS class
     assert "c.photo_url" in r.text              # card() draws the image when present
 
 
 def test_chat_homepage_decluttered():
-    r = TestClient(app).get("/")
+    r = TestClient(app).get("/chat")
     assert r.status_code == 200
-    # the verbose legal paragraph + redundant disclaimer were moved to the static pages
     assert "legal, tax, immigration, medical, or professional advice" not in r.text
-    assert "Not legal, tax, or medical advice; details may be out of date." not in r.text
-    # a concise caveat remains, pointing to /terms; the footer nav still links the static pages
+    assert "herocard" in r.text                 # warm hero band on the chat welcome
+    # the shared site footer carries the static pages
     assert "verify before relying" in r.text
-    assert "herocard" in r.text                 # warm hero band applied to the homepage
-    assert 'href="/terms"' in r.text and 'href="/faq"' in r.text and 'href="/about"' in r.text
+    assert "href='/terms'" in r.text and "href='/faq'" in r.text and "href='/about'" in r.text

@@ -23,7 +23,7 @@ def test_best_page_renders_with_schema(monkeypatch):
     assert '"@type": "ItemList"' in r.text
     assert '"@type": "BreadcrumbList"' in r.text          # breadcrumb schema present
     assert 'rel="canonical"' in r.text                    # canonical emitted
-    assert "1. <a href='/listing/restaurants/1'" in r.text  # ranked, numbered
+    assert "<a href='/listing/restaurants/1'><span class='bc-rank'>1</span>" in r.text  # ranked, numbered
 
 
 def test_best_page_redirects_when_too_thin(monkeypatch):

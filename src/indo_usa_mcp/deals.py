@@ -316,3 +316,14 @@ def cities() -> list[dict]:
                         f"AND city IS NOT NULL GROUP BY city, state ORDER BY n DESC, city")
     except Exception:
         return []
+
+
+def listing_ids_with_deals(vertical: str) -> set[int]:
+    """Listing ids in one vertical that have a live coupon — one query, so a results page can show a
+    'Deal' badge on every card without a lookup per row. Never raises."""
+    try:
+        rows = db.query(f"SELECT DISTINCT listing_id FROM partner_deals WHERE {_LIVE} AND vertical = %s "
+                        f"AND listing_id IS NOT NULL", (vertical,))
+        return {int(r["listing_id"]) for r in rows}
+    except Exception:
+        return set()

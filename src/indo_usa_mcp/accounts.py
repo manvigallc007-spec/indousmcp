@@ -262,3 +262,15 @@ def leaderboard(city: str | None = None, state: str | None = None, limit: int = 
                        "reviews": st["reviews"], "answered": st["answered"]})
     ranked.sort(key=lambda r: r["points"], reverse=True)
     return ranked[:limit]
+
+
+def saved_ids(email: str, vertical: str) -> set[int]:
+    """Listing ids this viewer has saved in one vertical (for the ♥ state on result cards)."""
+    if not email:
+        return set()
+    try:
+        rows = db.query("SELECT listing_id FROM saved_places WHERE email = %s AND vertical = %s",
+                        (_norm(email), vertical))
+        return {int(r["listing_id"]) for r in rows}
+    except Exception:
+        return set()

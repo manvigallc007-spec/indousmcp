@@ -36,14 +36,20 @@ def test_every_shell_shows_full_menu():
 
 
 def test_homepage_menu_not_hidden_on_mobile():
+    """On phones the row-2 menu hides, but every destination is still in the ☰ sheet + tab bar,
+    and the search box stays visible in the header."""
     html = _client.get("/").text
-    # the old rule hid the menu on phones; it must be gone
-    assert ".topnav{display:none}" not in html
-    assert "overflow-x:auto" in html            # menu scrolls instead of hiding
+    assert "class='hburger'" in html and "id='na-sheet'" in html
+    assert "class='tabbar" in html
+    sheet = html.split("id='na-sheet'")[1]
+    for href in ("/browse", "/deals", "/events", "/articles", "/questions", "/add-business"):
+        assert f"href='{href}'" in sheet, href
 
 
 def test_nav_html_marks_active_item():
-    out = nav_html(active="/browse")
+    out = nav_html(active="/deals")
     assert "aria-current='page'" in out and "class='on'" in out
-    # the CTA is styled distinctly
-    assert "nav-cta" in nav_html()
+    # "Add your business" is the one filled button in the header
+    assert "hbtn cta" in nav_html() and "href='/add-business'" in nav_html()
+    # signed-out visitors get a Sign in link
+    assert "href='/login'" in nav_html()

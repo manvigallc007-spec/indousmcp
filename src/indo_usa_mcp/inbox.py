@@ -93,7 +93,7 @@ def draft_and_classify(m: dict) -> dict:
         "payments, legal/tax/immigration/medical advice, removal/privacy/legal requests, "
         "partnerships/press, or anything sensitive or that you're unsure about). When in doubt, "
         "say REVIEW. (2) Then a blank line, then a warm, concise reply (<= 120 words). To add or fix "
-        "a business, point them to /portal/register or /submit. Don't give legal/tax/medical advice. "
+        "a business, point them to /add-business (claim or add, free). Don't give legal/tax/medical advice. "
         f"Sign off '— The {plat} team'.")
     user = (f"From: {m.get('name') or 'A visitor'}\nSubject: {m.get('subject') or '(none)'}\n\n"
             f"{m.get('body') or ''}")
@@ -129,7 +129,7 @@ def compose_draft(m: dict) -> str | None:
     system = (f"You are the friendly support assistant for {plat}, a free directory and AI guide for "
               "Indians from India in the USA. Draft a warm, concise reply (<= 120 words) to the "
               "visitor's message below. Be specific and helpful. To add or fix a business, point "
-              "them to register at /portal/register or use /submit. For data we don't have yet, "
+              "them to /add-business to claim or add it. For data we don't have yet, "
               "thank them and say we'll look into adding it. Do NOT give legal, tax, or medical "
               f"advice — suggest a qualified professional. Sign off as '— The {plat} team'. Write "
               "ONLY the reply body, ready to send.")

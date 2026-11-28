@@ -196,10 +196,14 @@ services:
       # Admin dashboard + owner portal sessions (set these to enable /admin).
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # Google sign-in for the business-owner portal (optional). Redirect URI in Google must be
+      # "Continue with Google" on /login (optional). Redirect URI in Google must be
       # <PUBLIC_WEB_URL>/portal/google/callback. Magic-link login still works without these.
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      # "Continue with Facebook" on /login (optional). Valid OAuth Redirect URI in the Meta app must be
+      # <PUBLIC_WEB_URL>/auth/facebook/callback. The app secret is a SECRET (.env only).
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
       SECRET_KEY: ${SECRET_KEY:-dev-insecure-change-me}
       # Google Analytics 4 (GA4) measurement ID, e.g. G-XXXXXXXXXX. Blank = no tracking.
       GOOGLE_ANALYTICS_ID: ${GOOGLE_ANALYTICS_ID:-}

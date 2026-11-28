@@ -40,26 +40,27 @@ from starlette.routing import Route
 # tests/test_contrast.py, which does the real relative-luminance maths and fails the build on a
 # regression. If you change a colour, run that test.
 #
-# NOTE ON THE TWO TERRACOTTAS: the site grew two brand shades — #e8772e (chat/home) and #c1440e
-# (nav, admin, landing). Both are kept so this refactor changed nothing visually. To unify them,
-# set LIGHT["--brand-strong"] = LIGHT["--brand"] — one line, right here.
+# The 2026 refresh: ONE saffron. --brand (#e07a22) is the marigold used for lines, icons and tints;
+# --brand-strong/--brand-fill (#b4530f) is the deeper saffron used for links and filled buttons, since
+# white text needs the darker shade to pass AA. The accent is a deep India green.
+BRAND_HEX = "#b4530f"      # for <meta theme-color> and the odd SVG attribute that can't read a var()
 
 LIGHT: dict[str, str] = {
     "color-scheme": "light",
-    # surfaces
-    "--bg": "#faf8f4", "--bg-2": "#f6f4f1", "--panel": "#fff", "--panel-2": "#f3efe9",
-    "--panel-3": "#efe9e1", "--line": "#ece6dd", "--line-2": "#e3ddd3", "--line-3": "#f0ece5",
+    # surfaces — a warm cream page with white cards, so cards read as cards without heavy borders
+    "--bg": "#fbf7f1", "--bg-2": "#f7f1e8", "--panel": "#fff", "--panel-2": "#f6f0e7",
+    "--panel-3": "#efe6da", "--line": "#ebe3d8", "--line-2": "#e1d6c7", "--line-3": "#f1ebe2",
     # text  (--faint is #8994a8, not the original #98a2b3, which was only 2.58:1 on white)
-    "--ink": "#222b33", "--ink-2": "#475467", "--ink-3": "#3a4654", "--muted": "#667085",
-    "--faint": "#8994a8",
-    # brand (terracotta/orange). --brand is for lines, icons and tints; --brand-fill + --on-brand
-    # for anything filled, because white on #e8772e is only 2.95:1 while on #c1440e it is 5.12:1.
-    "--brand": "#e77429", "--brand-d": "#cf6212", "--brand-strong": "#c1440e",
-    "--brand-strong-d": "#a5380b", "--brand-fill": "#c1440e", "--on-brand": "#fff",
-    "--brand-tint": "#fff4ea", "--brand-tint-2": "#ffe7d3", "--brand-ink": "#b4530f",
-    # accent (teal) — same fill/line split
-    "--accent": "#0f9b8e", "--accent-d": "#0c7e74", "--accent-fill": "#0c7e74",
-    "--on-accent": "#fff", "--accent-tint": "#e7f6f4", "--accent-ink": "#0f766e",
+    "--ink": "#221d18", "--ink-2": "#4a4540", "--ink-3": "#3d3833", "--muted": "#6b655e",
+    "--faint": "#8a8379",
+    # brand (saffron / marigold). --brand is for lines, icons and tints; --brand-fill + --on-brand
+    # for anything filled, because white on #e07a22 is only 3.0:1 while on #b4530f it is 5.0:1.
+    "--brand": "#e07a22", "--brand-d": "#c9640f", "--brand-strong": "#b4530f",
+    "--brand-strong-d": "#9a4409", "--brand-fill": "#b4530f", "--on-brand": "#fff",
+    "--brand-tint": "#fff4e8", "--brand-tint-2": "#ffe4c7", "--brand-ink": "#9a4409",
+    # accent (deep India green) — same fill/line split
+    "--accent": "#1b7f4f", "--accent-d": "#157347", "--accent-fill": "#157347",
+    "--on-accent": "#fff", "--accent-tint": "#e6f4ec", "--accent-ink": "#156b43",
     # warm decorative (hero cards, avatars, festival strips)
     "--warm-1": "#ffd9a0", "--warm-2": "#ffb56b", "--warm-tint": "#fff3dc",
     "--warm-line": "#ffd9a0", "--warm-ink": "#8a6a40",
@@ -67,10 +68,10 @@ LIGHT: dict[str, str] = {
     "--ok": "#137333", "--ok-tint": "#e7f6ec", "--warn": "#b45309", "--warn-tint": "#fff4e5",
     "--err": "#c5221f", "--err-tint": "#fdecec", "--info": "#1565c0", "--info-tint": "#e8f0fe",
     "--star": "#a36907", "--on-status": "#fff", "--map-ground": "#e8eef2",
-    # effects
-    "--ring": "#e8772e26", "--ring-accent": "#0f9b8e26",
-    "--shadow-1": "0 1px 2px rgba(16,24,40,.04)", "--shadow-2": "0 4px 14px rgba(16,24,40,.05)",
-    "--shadow-3": "0 8px 22px rgba(16,24,40,.10)", "--shadow-4": "0 14px 44px rgba(16,24,40,.09)",
+    # effects — shadows are warm-tinted so they sit naturally on the cream page
+    "--ring": "#e07a2233", "--ring-accent": "#1b7f4f2e",
+    "--shadow-1": "0 1px 2px rgba(60,35,10,.05)", "--shadow-2": "0 4px 14px rgba(60,35,10,.06)",
+    "--shadow-3": "0 8px 22px rgba(60,35,10,.10)", "--shadow-4": "0 14px 44px rgba(60,35,10,.10)",
     # geometry
     "--r-sm": "8px", "--r-md": "11px", "--r-lg": "14px", "--r-xl": "18px", "--r-2xl": "24px",
     "--r-pill": "999px",
@@ -82,18 +83,18 @@ DARK: dict[str, str] = {
     "--panel-3": "#2d2825", "--line": "#332e29", "--line-2": "#3b352f", "--line-3": "#2b2622",
     "--ink": "#f1ece5", "--ink-2": "#cbc3b9", "--ink-3": "#d6cfc6", "--muted": "#a39a90",
     "--faint": "#7f776e",
-    # on dark the bright hues ARE the fill, paired with dark ink (7.6:1 and 7.8:1)
-    "--brand": "#f28c43", "--brand-d": "#e07a32", "--brand-strong": "#ef7e3c",
-    "--brand-strong-d": "#d96a2c", "--brand-fill": "#f28c43", "--on-brand": "#1b1106",
-    "--brand-tint": "#2e1f14", "--brand-tint-2": "#3b2718", "--brand-ink": "#f3a86a",
-    "--accent": "#30c3b3", "--accent-d": "#26a89a", "--accent-fill": "#30c3b3",
-    "--on-accent": "#06201d", "--accent-tint": "#12302d", "--accent-ink": "#5fd6c7",
+    # on dark the bright hues ARE the fill, paired with dark ink (8.9:1 and 8.9:1)
+    "--brand": "#f5a04a", "--brand-d": "#e8903a", "--brand-strong": "#f5a04a",
+    "--brand-strong-d": "#e08a35", "--brand-fill": "#f5a04a", "--on-brand": "#1b1106",
+    "--brand-tint": "#2f2014", "--brand-tint-2": "#3d2816", "--brand-ink": "#f7b267",
+    "--accent": "#4ec98a", "--accent-d": "#3fbf7f", "--accent-fill": "#4ec98a",
+    "--on-accent": "#06201d", "--accent-tint": "#12302a", "--accent-ink": "#6fd9a3",
     "--warm-1": "#4a3620", "--warm-2": "#5a3b22", "--warm-tint": "#2b2117",
     "--warm-line": "#453425", "--warm-ink": "#d8b98c",
     "--ok": "#4ade80", "--ok-tint": "#122a1c", "--warn": "#fbbf5c", "--warn-tint": "#2e2314",
     "--err": "#f87171", "--err-tint": "#2f1717", "--info": "#7cb2f5", "--info-tint": "#16233a",
     "--star": "#fbbf24", "--on-status": "#1a1512", "--map-ground": "#2a2f34",
-    "--ring": "#f28c4340", "--ring-accent": "#30c3b340",
+    "--ring": "#f5a04a40", "--ring-accent": "#4ec98a40",
     "--shadow-1": "0 1px 2px rgba(0,0,0,.5)", "--shadow-2": "0 4px 14px rgba(0,0,0,.45)",
     "--shadow-3": "0 8px 22px rgba(0,0,0,.55)", "--shadow-4": "0 14px 44px rgba(0,0,0,.6)",
     "--r-sm": "8px", "--r-md": "11px", "--r-lg": "14px", "--r-xl": "18px", "--r-2xl": "24px",

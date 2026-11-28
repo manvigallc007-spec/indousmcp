@@ -7,15 +7,15 @@ from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from ..config import settings
-from . import (admin, admin_content, api, chat, community_web, errors, landing, me, pages, portal,
-               i18n, mapview, public, qa_web, reviews, theme, today_web)
+from . import (account, addbiz, admin, admin_content, api, chat, community_web, errors, home, landing,
+               me, pages, portal, i18n, mapview, public, qa_web, reviews, shell, theme, today_web)
 from .pageviews import PageviewMiddleware
 from .security import SecurityHeadersMiddleware
 
-routes = [*public.routes, *chat.routes, *landing.routes, *admin.routes, *admin_content.routes,
+routes = [*home.routes, *account.routes, *addbiz.routes, *public.routes, *chat.routes, *landing.routes, *admin.routes, *admin_content.routes,
           *portal.routes, *me.routes, *today_web.routes, *qa_web.routes, *api.routes, *pages.routes,
           *reviews.routes, *community_web.routes, *theme.routes, *mapview.routes, *i18n.routes,
-          *errors.routes]
+          *shell.routes, *errors.routes]
 
 middleware = [
     Middleware(SecurityHeadersMiddleware),
@@ -26,6 +26,8 @@ middleware = [
     # admin/portal actions); set SESSION_HTTPS_ONLY=true once served over HTTPS.
     Middleware(SessionMiddleware, secret_key=settings.secret_key,
                https_only=settings.session_https_only, same_site="lax"),
+    # Who is looking + their city, for the header. Inside the session middleware so it can read it.
+    Middleware(shell.ViewerMiddleware),
 ]
 
 app = Starlette(routes=routes, middleware=middleware,

@@ -17,12 +17,12 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from .. import db, hours, tags as tagsmod, verticals
+from .. import db, hours, verticals
 from ..config import settings
-from . import i18n, mapview, seo, staticmap
-from .chat import _CAT_BLURB, _CAT_COLOR, _CAT_ICON
-from .common import NAV_CSS, analytics_tag, nav_html, share_html, tabbar_html
-from .theme import head_tags, skip_link
+from . import cards, i18n, mapview, seo, staticmap
+from .chat import _CAT_BLURB, _CAT_COLOR
+from .common import share_html
+from .icons import cat_icon
 
 # Interpolated into this module's CSS only (never into an SVG presentation attribute), so it
 # can be the design-system token rather than a literal — see web/theme.py.
@@ -37,7 +37,7 @@ CATEGORY_CSS = """
  border-top:3px solid var(--c);border-radius:14px;padding:15px;color:var(--ink);transition:.15s}
 .catcard:hover{border-color:var(--c);border-top-color:var(--c);transform:translateY(-2px);
  box-shadow:0 10px 24px rgba(0,0,0,.09)}
-.catcard .cc-ic{width:48px;height:48px;border-radius:13px;display:grid;place-items:center;font-size:25px;
+.catcard .cc-ic{width:48px;height:48px;border-radius:13px;display:grid;place-items:center;font-size:25px;color:var(--c);
  background:#f4f2f0;background:linear-gradient(135deg,color-mix(in srgb,var(--c) 26%,var(--panel)),
  color-mix(in srgb,var(--c) 9%,var(--panel)));flex:0 0 auto}
 .catcard .cc-tx{display:flex;flex-direction:column;line-height:1.3;min-width:0}
@@ -82,7 +82,7 @@ def _extra_categories() -> list[str]:
         nm = len(movies.list_in_theaters(limit=200))
     except Exception:
         nm = 0
-    tiles.append(_tile(_CAT_ICON.get("movies", "🎬"), _CAT_COLOR.get("movies", "var(--cat-movies)"),
+    tiles.append(_tile(cat_icon("movies", 24), _CAT_COLOR.get("movies", "var(--cat-movies)"),
                        "Movies", "/movies", f"{nm} now playing" if nm else "In theaters",
                        "Indian films now in US theaters"))
     try:
@@ -90,7 +90,7 @@ def _extra_categories() -> list[str]:
         ne = h1b.count()
     except Exception:
         ne = 0
-    tiles.append(_tile(_CAT_ICON.get("employers", "💼"), _CAT_COLOR.get("employers", "var(--cat-employers)"),
+    tiles.append(_tile(cat_icon("employers", 24), _CAT_COLOR.get("employers", "var(--cat-employers)"),
                        "H-1B Sponsors", "/employers", f"{ne:,} employers" if ne else "Visa sponsors",
                        "US employers that sponsor visas"))
     return tiles
@@ -99,7 +99,7 @@ def _extra_categories() -> list[str]:
 def category_grid() -> str:
     """Rich category tiles (icon + name + live count + blurb) — used on home and /browse."""
     counts = _counts()
-    cells = [_tile(_CAT_ICON.get(v, "•"), _CAT_COLOR.get(v, "var(--faint)"), cfg["label"],
+    cells = [_tile(cat_icon(v, 24), _CAT_COLOR.get(v, "var(--faint)"), cfg["label"],
                    "/events" if v == "events" else f"/browse/{v}",
                    f"{counts.get(v, 0)} listing{'s' if counts.get(v, 0) != 1 else ''}",
                    _CAT_BLURB.get(v, ""))
@@ -110,7 +110,7 @@ def category_grid() -> str:
 
 def _cathead(v: str) -> str:
     return (f"<div class='cathead' style='--c:{_CAT_COLOR.get(v, 'var(--faint)')}'>"
-            f"<span class='ch-ic'>{_CAT_ICON.get(v, '•')}</span>"
+            f"<span class='ch-ic' style='color:var(--c)'>{cat_icon(v, 24)}</span>"
             f"<span><b>{html.escape(_label(v))}</b><br>"
             f"<span class='muted'>{html.escape(_CAT_BLURB.get(v, ''))}</span></span></div>")
 
@@ -138,63 +138,15 @@ def _active_path(canonical: str) -> str:
     return rest[slash:] if slash >= 0 else "/"
 
 
-def _page(title: str, desc: str, body: str, jsonld: str = "", status: int = 200,
-          canonical: str = "", image: str = "", noindex: bool = False) -> HTMLResponse:
-    plat = html.escape(settings.platform_name)
-    # Escape "<" so a listing name containing "</script>" can't break out of the JSON-LD block.
-    ld = (f'<script type="application/ld+json">{jsonld.replace("<", chr(92) + "u003c")}</script>'
-          if jsonld else "")
-    can = (f'<link rel="canonical" href="{html.escape(canonical)}">'
-           f'<meta property="og:url" content="{html.escape(canonical)}">' if canonical else "")
-    # Which nav item/tab to mark as current. Derived from the canonical URL the callers already
-    # pass, so adding the highlight needed no change at ~20 call sites.
-    active = _active_path(canonical)
-    # Every page gets a share card: a tailored /og.png when the caller passes none. Declare
-    # 1200x630 dimensions only for our generated cards (a real listing photo has other dimensions).
-    if not image:
-        image = _base() + "/og.png"
-    dims = ('<meta property="og:image:width" content="1200">'
-            '<meta property="og:image:height" content="630">'
-            '<meta property="og:image:type" content="image/png">') if "/og.png" in image else ""
-    img_meta = (f'<meta property="og:image" content="{html.escape(image)}">' + dims
-                + f'<meta property="og:image:alt" content="{html.escape(title)}">'
-                + f'<meta property="og:site_name" content="{html.escape(settings.platform_name)}">'
-                + f'<meta name="twitter:card" content="summary_large_image">'
-                + f'<meta name="twitter:image" content="{html.escape(image)}">')
-    # "follow" (not "nofollow") -- keep internal crawl paths (breadcrumbs/filter bar) open even on a
-    # page whose own content is too thin to index, e.g. a browse_city view with zero listings.
-    robots_meta = '<meta name="robots" content="noindex,follow">' if noindex else ""
-    doc = f"""<!doctype html><html lang="{i18n.html_lang()}"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)}</title>
-<meta name="description" content="{html.escape(desc)}">
-{robots_meta}
-{can}<meta property="og:title" content="{html.escape(title)}">
-<meta property="og:description" content="{html.escape(desc)}">
-<meta property="og:type" content="website">{img_meta}
-{analytics_tag()}
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
-<link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#c1440e" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
-{head_tags()}
-{mapview.head_tags()}
-<script>if('serviceWorker' in navigator){{window.addEventListener('load',function(){{navigator.serviceWorker.register('/sw.js').catch(function(){{}})}})}}</script>
-{ld}
-<style>
- *{{box-sizing:border-box}}
- body{{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
-   color:var(--ink);background:var(--bg);line-height:1.55}}
- header{{background:var(--panel);border-bottom:1px solid var(--line);padding:13px 20px}}
- header a{{color:var(--ink);text-decoration:none;font-weight:700}}
- main{{max-width:900px;margin:0 auto;padding:26px 20px 50px}}
- h1{{font-size:27px;margin:0 0 6px}} .muted{{color:var(--muted)}}
- a{{color:{_BRAND};text-decoration:none}}
+# Page-local styles for the directory pages (filter bar, legacy .lc cards, hero search, crumbs).
+# Loaded after the shell's CSS so they win ties; the shell owns header/footer/tab bar.
+_PAGE_CSS = f"""
+ h1{{font-size:27px;margin:0 0 6px}}
  .chips{{display:flex;flex-wrap:wrap;gap:9px;margin:16px 0}}
  .chip{{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:8px 13px;font-size:14px}}
  .fbar{{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:14px 0;
-   display:flex;flex-wrap:wrap;gap:12px;align-items:center;position:sticky;top:8px;z-index:20;
-   box-shadow:0 2px 10px rgba(16,24,40,.05)}}
+   display:flex;flex-wrap:wrap;gap:12px;align-items:center;position:sticky;top:112px;z-index:20;
+   box-shadow:var(--shadow-2)}}
  .fgrp{{display:flex;flex-wrap:wrap;gap:7px;align-items:center}}
  .flabel{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--faint);font-weight:700;margin-right:2px}}
  .fbar .chip{{padding:5px 11px;font-size:13px;cursor:pointer}}
@@ -209,37 +161,34 @@ def _page(title: str, desc: str, body: str, jsonld: str = "", status: int = 200,
  .rcount b{{color:var(--ink)}}
  .opennow{{color:var(--ok);font-weight:600;font-size:13px}}
  .lead{{font-size:17px;color:var(--ink-3);margin:4px 0 14px}}
+ .find-hero{{margin:8px 0 18px}} .find-hero .hsearch{{border-radius:var(--r-lg);background:var(--panel)}}
  .srclist{{margin:8px 0 0;padding-left:20px}} .srclist li{{margin:4px 0;font-size:14px}}
  @media(max-width:640px){{.fbar{{position:static;gap:10px}} .fsearch{{flex:1 1 100%}}}}
- .shero{{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 20px;align-items:stretch}}
- .shero input{{border:1px solid var(--line);border-radius:10px;padding:12px 14px;font:inherit;font-size:15px}}
- .shero input[name=q]{{flex:2 1 260px;min-width:0}}
- .shero-city{{flex:1 1 140px;min-width:0}}
- .shero button{{border:0;border-radius:10px;padding:12px 18px;font:inherit;font-size:15px;font-weight:600;
-   cursor:pointer;background:{_BRAND};color:var(--panel)}}
- .shero-near{{background:var(--panel) !important;color:{_BRAND} !important;border:1px solid var(--line) !important}}
  .vtag{{font-size:12px;font-weight:600;color:var(--muted);background:var(--panel-2);border-radius:999px;
    padding:2px 9px;vertical-align:middle}}
- @media(max-width:640px){{.shero input,.shero button{{flex:1 1 100%}}}}
 {staticmap.CSS}
  .lc{{background:var(--panel);border:1px solid var(--line);border-left:4px solid {_BRAND};border-radius:12px;
    padding:14px 16px;margin:10px 0;transition:.15s}}
- .lc:hover{{transform:translateY(-2px);box-shadow:0 10px 24px rgba(16,24,40,.08);border-color:var(--line)}}
+ .lc:hover{{transform:translateY(-2px);box-shadow:var(--shadow-3);border-color:var(--line)}}
  .lc h3{{margin:0 0 4px;font-size:17px}} .lc p{{margin:5px 0;color:var(--ink-2);font-size:14px}}
  .lc .meta{{color:var(--muted);font-size:13px}} .lc .feat{{color:var(--warn);font-weight:600}}
  .feats{{display:flex;flex-wrap:wrap;gap:5px;margin:7px 0 2px}}
  .fchip{{background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:2px 9px;font-size:12px;color:var(--ink-2)}}
  .lc .ver{{color:var(--info);font-weight:600}} .lc .rate{{color:var(--warn);font-weight:600}}
- .cta{{background:{_BRAND};color:var(--panel);padding:11px 18px;border-radius:10px;display:inline-block;margin-top:8px}}
- nav.crumbs{{font-size:13px;margin-bottom:14px}}
-{NAV_CSS}
+ .cta{{background:{_BRAND};color:var(--on-brand);padding:11px 18px;border-radius:10px;display:inline-block;margin-top:8px}}
+ nav.crumbs{{font-size:13px;margin-bottom:14px;color:var(--muted)}}
 {CATEGORY_CSS}
-</style></head><body>
-{skip_link()}
-{nav_html(active)}
-<main id="main">{body}</main>
-{tabbar_html(active)}</body></html>"""
-    return HTMLResponse(doc, status_code=status)
+{cards.CSS}
+"""
+
+
+def _page(title: str, desc: str, body: str, jsonld: str = "", status: int = 200,
+          canonical: str = "", image: str = "", noindex: bool = False) -> HTMLResponse:
+    """Directory page in the site shell (wide content). Kept as the entry point for the ~20 handlers
+    in this module and today/qa/community/deals pages."""
+    from . import shell
+    return shell.page(title, body, desc=desc, canonical=canonical, image=image, jsonld=jsonld,
+                      noindex=noindex, status=status, css=_PAGE_CSS, head=mapview.head_tags())
 
 
 def _label(v: str) -> str:
@@ -247,49 +196,9 @@ def _label(v: str) -> str:
 
 
 # ---------------------------------------------------------------- top search / near-me
-def _search_hero(q: str = "", city: str = "", state: str = "") -> str:
-    """The prominent search box + 'near me' button shown atop /browse and /find, so users can jump
-    straight to results instead of drilling category → state → city."""
-    return (
-        "<form method='get' action='/find' class='shero'>"
-        f"<input type='search' name='q' value='{html.escape(q)}' "
-        "placeholder='Search restaurants, temples, doctors, groceries…' aria-label='Search'>"
-        f"<input type='text' name='city' value='{html.escape(city)}' placeholder='City (optional)' "
-        "class='shero-city' aria-label='City'>"
-        f"<input type='hidden' name='state' value='{html.escape(state)}'>"
-        "<button type='submit'>Search</button>"
-        "<button type='button' class='shero-near' id='nearbtn'>📍 Near me</button>"
-        "</form>"
-        "<script>(function(){var b=document.getElementById('nearbtn');if(!b||!navigator.geolocation)"
-        "{if(b)b.style.display='none';return;}b.addEventListener('click',function(){"
-        "b.textContent='📍 Locating…';navigator.geolocation.getCurrentPosition(function(p){"
-        "location.href='/find?lat='+p.coords.latitude.toFixed(4)+'&lng='+p.coords.longitude.toFixed(4);"
-        "},function(){b.textContent='📍 Near me';alert('Location unavailable — search by city instead.');});"
-        "});})();</script>")
-
-
-def _mixed_cards(rows: list[dict]) -> str:
-    """Compact cards for a mixed-vertical result set (each row tagged with its `vertical`)."""
-    out = ""
-    for r in rows:
-        v = r.get("vertical") or "restaurants"
-        loc = ", ".join(x for x in ((r.get("city") or "").title(), (r.get("state") or "").upper()) if x)
-        dist = (f" · {r['distance_miles']:.1f} mi" if r.get("distance_miles") is not None else "")
-        rating = r.get("community_rating") or r.get("rating")
-        rate = f" · ★ {float(rating):.1f}" if rating else ""
-        openb = " · <span class='opennow'>● Open now</span>" if r.get("open_now") is True else ""
-        links = " · ".join(x for x in (
-            (f"<a href='{html.escape(r['website'])}' rel='nofollow'>Website</a>" if r.get("website") else ""),
-            (f"<a href='tel:{html.escape(r['phone'])}'>{html.escape(r['phone'])}</a>" if r.get("phone") else ""),
-        ) if x)
-        out += (f"<div class='lc'><h3><a href='/listing/{v}/{r['id']}'>{html.escape(r['name'])}</a> "
-                f"<span class='vtag'>{html.escape(_label(v))}</span></h3>"
-                f"<div class='meta'>{html.escape(loc)}{dist}{rate}{openb}</div>"
-                + (f"<p>{html.escape((r.get('description') or '')[:160])}</p>" if r.get("description") else "")
-                + (f"<div class='meta'>{links} · <a href='/listing/{v}/{r['id']}'>Details →</a></div>"
-                   if links else f"<div class='meta'><a href='/listing/{v}/{r['id']}'>Details →</a></div>")
-                + "</div>")
-    return out
+def _mixed_cards(rows: list[dict], back: str = "/find") -> str:
+    """Cards for a mixed-vertical result set (each row tagged with its `vertical`)."""
+    return cards.cards_grid(rows, None, show_vertical=True, back=back)
 
 
 _NEARME_VERTICALS = ["restaurants", "groceries", "temples", "sweets", "salons", "professionals"]
@@ -313,12 +222,38 @@ def _near_me(lat: float, lng: float, limit: int = 24) -> list[dict]:
     return merged[:limit]
 
 
+def parse_where(raw: str) -> tuple[str, str]:
+    """'Irving, TX' / 'Irving TX' / 'Irving' / 'Texas' -> (city, state_code). Either may be ''."""
+    from ..pipeline.clean import normalize_state
+    w = (raw or "").strip().strip(",")
+    if not w:
+        return "", ""
+    if "," in w:
+        c, st = w.rsplit(",", 1)
+        code = normalize_state(st.strip()) or ""
+        return c.strip(), (code if len(code) == 2 else "")
+    parts = w.split()
+    if len(parts) >= 2:
+        code = normalize_state(parts[-1]) or ""
+        if len(code) == 2 and code.isalpha():
+            return " ".join(parts[:-1]), code
+    code = normalize_state(w) or ""
+    if len(code) == 2 and code.isalpha() and code.upper() == code and len(w) > 2:
+        return "", code                      # a bare state name
+    return w, ""
+
+
 def find_page(request: Request) -> HTMLResponse:
     """Cross-vertical search results + 'near me' discovery — the fast path that skips the drill-down."""
+    from . import shell
     qp = request.query_params
     q = (qp.get("q") or "").strip()
     city = (qp.get("city") or "").strip()
     state = (qp.get("state") or "").strip()
+    where = (qp.get("where") or "").strip()
+    if where and not city:
+        city, st = parse_where(where)
+        state = state or st
     try:
         lat = float(qp["lat"]) if qp.get("lat") else None
         lng = float(qp["lng"]) if qp.get("lng") else None
@@ -328,37 +263,48 @@ def find_page(request: Request) -> HTMLResponse:
     if lat is not None and lng is not None and not city:
         try:
             from .. import geocode
+            from ..pipeline.clean import normalize_state
             city, _st = geocode.city_state(lat, lng)
             city = city or ""
+            state = state or (normalize_state(_st) or "")
         except Exception:
             pass
+    if q and not where and not city and lat is None and shell.viewer().get("city"):
+        city, state = shell.viewer()["city"], shell.viewer()["state"]       # default to the remembered city
 
     if q:
         res = verticals.search_all(q, city=city or None, state=state or None, lat=lat, lng=lng, limit=30)
         rows = res.get("results", [])
-        heading = f"Results for “{html.escape(q)}”" + (f" in {html.escape(city)}" if city else "")
+        heading = f"Results for \u201c{html.escape(q)}\u201d" + (f" in {html.escape(city)}" if city else "")
     elif lat is not None and lng is not None:
         rows = _near_me(lat, lng)
-        heading = "Near you" + (f" · {html.escape(city)}" if city else "")
+        heading = "Near you" + (f" \u00b7 {html.escape(city)}" if city else "")
     else:
         rows = []
         heading = "Search Indian America"
 
-    hero = _search_hero(q, city, state)
+    where_txt = f"{city}, {state}" if city and state else (city or "")
+    hero = f"<div class='find-hero'>{shell.search_form(q, where_txt)}</div>"
+    back = str(request.url.path) + ("?" + str(request.url.query) if request.url.query else "")
     if q or (lat is not None):
         count = (f"<p class='rcount'><b>{len(rows)}</b> result{'s' if len(rows) != 1 else ''}</p>"
-                 if rows else "<p class='muted'>No matches. Try a broader keyword or "
+                 if rows else "<p class='muted'>No matches. Try a broader keyword, a different city, or "
                               "<a href='/browse'>browse by category</a>.</p>")
-        # Mixed-vertical rows each carry their own `vertical`; the map links each pin correctly.
         count += mapview.render(rows, "restaurants", title=heading) if rows else ""
-        cards = _mixed_cards(rows)
+        body_cards = _mixed_cards(rows, back=back)
     else:
-        count, cards = "", f"{category_grid()}"
-    body = (f"<h1>{heading}</h1>{hero}{count}{cards}"
-            "<p style='margin-top:14px'><a class='cta' href='/chat'>Ask Dost to help find it →</a></p>")
-    return _page(f"Search · {settings.platform_name}",
+        count = ""
+        body_cards = f"<h2 style='font-size:19px;margin:22px 0 4px'>Browse by category</h2>{category_grid()}"
+    body = (f"<h1>{heading}</h1>{hero}{count}{body_cards}"
+            f"<p style='margin-top:18px'><a class='btn btn-ghost' href='/chat'>Ask {html.escape(settings.assistant_name)} "
+            "to help find it \u2192</a></p>")
+    resp = _page(f"Search \u00b7 {settings.platform_name}",
                  "Search Indian restaurants, temples, groceries, doctors and more near you across the USA.",
                  body, canonical=f"{_base()}/find", noindex=True)
+    if city and state and len(state) == 2:          # a typed city becomes the remembered one
+        resp.set_cookie(shell.CITY_COOKIE, f"{city}|{state.upper()}", max_age=180 * 86400, path="/",
+                        samesite="lax")
+    return resp
 
 
 _NEWS_CATS = [("", "All"), ("community", "Community"), ("immigration", "Immigration & visas"),
@@ -476,7 +422,6 @@ def browse_root(request: Request) -> HTMLResponse:
     tr = i18n.t(request)
     body = (f"<div class='bhero'><h1>{html.escape(tr['browse'])}</h1>"
             f"<p>{html.escape(tr['browse_intro'])}</p></div>"
-            f"{_search_hero()}"
             f"{category_grid()}"
             "<p style='margin-top:6px;display:flex;gap:10px;flex-wrap:wrap'>"
             "<a class='cta' href='/events'>📅 Upcoming events &amp; festivals →</a>"
@@ -657,49 +602,13 @@ def _filter_bar(path: str, facets: dict, current: dict) -> str:
             f"<div class='fgrp'>{sort}{clear}</div></div>")
 
 
-def _listing_cards(v: str, rows: list[dict], tr: dict, *, numbered: bool = True) -> tuple[str, list]:
+def _listing_cards(v: str, rows: list[dict], tr: dict, *, numbered: bool = True,
+                   back: str = "") -> tuple[str, list]:
     """Listing cards + schema.org ItemList items for a set of rows. Shared by the browse-city and
     best-of pages so they stay visually + structurally identical (only the ordering differs)."""
-    dr = html.escape(tr["details_reviews"])
-    cards, ld_items = "", []
+    html_out = cards.cards_grid(rows, v, tr=tr, numbered=numbered, back=back)
+    ld_items = []
     for i, r in enumerate(rows, 1):
-        loc = ", ".join(x for x in ((r.get("city") or "").title(), (r.get("state") or "").upper()) if x)
-        addr = (r.get("address_full") or "").strip() or loc
-        feat = f" <span class='feat'>★ {html.escape(tr['featured'])}</span>" if r.get("is_featured") else ""
-        feat += f" <span class='ver'>✓ {html.escape(tr['owner_verified'])}</span>" if r.get("is_claimed") else ""
-        if r.get("open_now") is True:
-            feat += " <span class='opennow'>● Open now</span>"
-        links = " · ".join(
-            x for x in (
-                (f"<a href='{html.escape(r['website'])}' rel='nofollow'>Website</a>" if r.get("website") else ""),
-                (f"<a href='tel:{html.escape(r['phone'])}'>{html.escape(r['phone'])}</a>" if r.get("phone") else ""),
-            ) if x)
-        crate = (f"<span class='rate'>★ {r['community_rating']:.1f} "
-                 f"({r['community_rating_count'] or 0} {html.escape(tr['community'])})</span>") \
-            if r.get("community_rating") else ""
-        wrate = (f"<span class='muted'>★ {r['rating']}"
-                 + (f" ({r['rating_count']})" if r.get("rating_count") else "")
-                 + f" {html.escape(tr['from_web'])}</span>") \
-            if r.get("rating") else ""
-        rate = " · ".join(x for x in (crate, wrate) if x)
-        name_html = f"<a href='/listing/{v}/{r['id']}'>{html.escape(r['name'])}</a>"
-        feats = tagsmod.for_display(r.get("tags"), limit=8)
-        feats_html = ("<div class='feats'>" + "".join(
-            f"<span class='fchip'>{html.escape(x)}</span>" for x in feats) + "</div>") if feats else ""
-        langs_html = (f"<div class='meta' style='color:var(--accent-ink);font-weight:600'>🗣 {html.escape(tr['speaks'])}: "
-                      f"{html.escape(', '.join(r['languages']))}</div>") if r.get("languages") else ""
-        rank = f"{i}. " if numbered else ""
-        thumb = (f"<img src='{html.escape(r['photo_url'])}' alt='{html.escape(r['name'])}' "
-                 f"loading='lazy' onerror='this.remove()' style='float:right;width:84px;height:84px;"
-                 f"object-fit:cover;border-radius:10px;margin:0 0 6px 12px'>") if r.get("photo_url") else ""
-        cards += (f"<div class='lc'>{thumb}<h3>{rank}{name_html}{feat}</h3>"
-                  f"<div class='meta'>{html.escape(addr)} {rate}</div>"
-                  + (f"<p>{html.escape((r.get('description') or '')[:220])}</p>" if r.get("description") else "")
-                  + langs_html
-                  + feats_html
-                  + (f"<div class='meta'>{links} · <a href='/listing/{v}/{r['id']}'>{dr}</a></div>"
-                     if links else f"<div class='meta'><a href='/listing/{v}/{r['id']}'>{dr}</a></div>")
-                  + "</div>")
         biz = {"@type": seo.schema_type(v), "name": r["name"],
                "address": {"@type": "PostalAddress", "addressLocality": r.get("city"),
                            "addressRegion": r.get("state"), "streetAddress": r.get("address_full")}}
@@ -720,7 +629,7 @@ def _listing_cards(v: str, rows: list[dict], tr: dict, *, numbered: bool = True)
             biz["aggregateRating"] = ar
         biz["url"] = f"{_base()}/listing/{v}/{r['id']}"
         ld_items.append({"@type": "ListItem", "position": i, "item": biz})
-    return cards, ld_items
+    return html_out, ld_items
 
 
 def browse_city(request: Request) -> HTMLResponse:
@@ -759,14 +668,14 @@ def browse_city(request: Request) -> HTMLResponse:
                     f"<a href='/chat'>{html.escape(tr['ask_picks'])}</a>.</p>")
             return _page(f"{h1} · {settings.platform_name}", f"Indian {label} in {loc}.", body, canonical=canon)
         body = (f"<h1>{html.escape(h1)}</h1><p class='muted'>{html.escape(tr['no_listings'])} "
-                f"<a href='/submit'>{html.escape(tr['add_business'])}</a> · "
+                f"<a href='/add-business'>{html.escape(tr['add_business'])}</a> · "
                 f"<a href='/chat'>{html.escape(tr['ask_picks'])}</a></p>")
         # Genuinely thin (no listings at all, no filters applied) -- keep it reachable/linkable (the
         # CTA to add a business matters) but tell Google not to index a near-duplicate "no results" page.
         return _page(f"{h1} · {settings.platform_name}", f"Indian {label} in {loc}.", body,
                     canonical=canon, noindex=True)
 
-    cards, ld_items = _listing_cards(v, rows, tr)
+    cards_html, ld_items = _listing_cards(v, rows, tr, back=path)
     jsonld = json.dumps({"@context": "https://schema.org", "@type": "ItemList",
                          "name": h1, "numberOfItems": len(rows), "itemListElement": ld_items})
     best_link = (f" · <a href='/best/{v}/{_slug(state)}/{_slug(city)}'>🏆 Best-rated</a>"
@@ -787,7 +696,7 @@ def browse_city(request: Request) -> HTMLResponse:
                   f" · <a href='/chat'>{html.escape(tr['ask_picks'])}</a>{best_link}</p>")
     map_html = mapview.render(rows, v, title=h1)
     body = (crumbs + _cathead(v) + f"<h1>{html.escape(h1)}</h1>"
-            f"{fbar}{count_line}{_deals_strip(city, state)}{map_html}{cards}"
+            f"{fbar}{count_line}{_deals_strip(city, state)}{map_html}{cards_html}"
             f"<p><a class='cta' href='/chat'>{html.escape(tr['ask_picks'])} →</a></p>")
     # A real listing photo is the most clickable share image; fall back to a tailored city card
     # (better than the generic home default) when no listing has one.
@@ -1431,10 +1340,8 @@ def for_business(request: Request) -> HTMLResponse:
              "be one of them."),
     ])
     cta = ("<div style='display:flex;flex-wrap:wrap;gap:12px;margin:18px 0'>"
-           "<a href='/portal/login' style='background:var(--brand-strong);color:var(--panel);padding:12px 22px;"
-           "border-radius:10px;font-weight:600;display:inline-block'>Register your business →</a>"
-           "<a href='/submit' style='background:var(--accent-fill);color:var(--on-accent);padding:12px 22px;border-radius:10px;"
-           "font-weight:600;display:inline-block'>Add a listing now</a></div>")
+           "<a class='btn btn-primary' href='/add-business'>Add or claim your business →</a>"
+           "<a class='btn btn-ghost' href='/login?next=/account/business'>Sign in to manage it</a></div>")
     ncats = len(verticals.VERTICALS)
     body = (
         f"<h1>{html.escape(title)}</h1>"

@@ -97,11 +97,12 @@ def test_push_subscribe_stores(monkeypatch):
 
 
 def test_me_shows_enable_button_only_when_enabled(monkeypatch):
-    monkeypatch.setattr(me_mod, "portal_email", lambda req: _E)
+    from indo_usa_mcp.web import account
+    monkeypatch.setattr(account, "portal_email", lambda req: _E)
     try:
-        assert "Enable notifications" not in _client.get("/me").text   # disabled by default
+        assert "Enable notifications" not in _client.get("/account/settings").text   # disabled by default
         _enable(monkeypatch)
-        html = _client.get("/me").text
+        html = _client.get("/account/settings").text
         assert "Enable notifications" in html and "pushManager" in html
     finally:
         _clean()

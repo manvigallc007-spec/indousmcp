@@ -48,24 +48,26 @@ def test_registration_pages_render():
 
 
 def test_register_rejects_missing_terms_and_bad_captcha():
-    base = {"email": "x@y.com", "password": "12345678", "password2": "12345678"}
+    base = {"email": "x@y.com", "password": "12345678"}
     # no T&C acceptance -> 400 (checked before any DB write)
-    assert c.post("/portal/register", data={**base, "captcha": "5", "captcha_token": "bad"}).status_code == 400
+    assert c.post("/signup", data={**base, "captcha": "5", "captcha_token": "bad"}).status_code == 400
     # accepted T&C but bad captcha -> 400
-    assert c.post("/portal/register",
-                  data={**base, "accept": "1", "captcha": "0", "captcha_token": "bad"}).status_code == 400
+    assert c.post("/signup", data={**base, "accept": "1", "captcha": "0", "captcha_token": "bad"}).status_code == 400
+    # the old door still leads to the new one
+    r = c.get("/portal/register", follow_redirects=False)
+    assert r.status_code in (301, 303) and r.headers["location"].startswith("/signup")
 
 
 def test_register_happy_path_sends_verification(monkeypatch):
+    from indo_usa_mcp.web import account
     created = {}
 
     def fake_create(e, p):
         created["email"] = e
         return {"ok": True}
-    monkeypatch.setattr(portal, "verify_captcha", lambda form: True)
-    monkeypatch.setattr(portal, "create_user", fake_create)
-    r = c.post("/portal/register", data={"email": "new@user.com", "password": "12345678",
-                                         "password2": "12345678", "accept": "1",
-                                         "captcha": "5", "captcha_token": "x"})
+    monkeypatch.setattr(account, "verify_captcha", lambda form: True)
+    monkeypatch.setattr(account, "create_user", fake_create)
+    r = c.post("/signup", data={"email": "new@user.com", "password": "12345678", "accept": "1",
+                                "captcha": "5", "captcha_token": "x"})
     assert r.status_code == 200 and "check your email" in r.text.lower()
     assert created["email"] == "new@user.com"

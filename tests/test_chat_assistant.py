@@ -121,12 +121,14 @@ def test_chat_page_renders():
 
 
 def test_home_is_chatbot_directory_secondary():
+    # 2026 redesign: the homepage is the directory dashboard; Dost lives at /chat and floats on every page.
     c = TestClient(app, follow_redirects=False)
     home = c.get("/")
-    assert home.status_code == 200 and "chat/api" in home.text   # homepage IS the chatbot
-    assert "/browse" in home.text                                # directory linked (secondary)
-    assert c.get("/chat").status_code == 308                     # legacy /chat -> /
-    assert c.get("/explore").status_code == 200                  # marketing landing moved here
+    assert home.status_code == 200 and "/find" in home.text and "/browse" in home.text
+    assert "dost-fab" in home.text and "href='/chat'" in home.text        # floating Ask Dost button
+    chat = c.get("/chat")
+    assert chat.status_code == 200 and "chat/api" in chat.text
+    assert c.get("/explore").status_code == 301
 
 
 def test_chat_page_is_dost_branded_with_meaning_and_jsonld():
@@ -135,10 +137,9 @@ def test_chat_page_is_dost_branded_with_meaning_and_jsonld():
     assert "friend" in t.lower()               # meaning is explained for non-Hindi speakers
     assert 'name="keywords"' in t              # SEO keywords for Google
     assert "WebApplication" in t and "SearchAction" in t   # chatbot SEO/indexing
-    # The palette now lives in the shared design system (web/theme.py -> /theme.css), not inline.
     assert '<link rel="stylesheet" href="/theme.css">' in t
     css = TestClient(app).get("/theme.css").text
-    assert "--brand:" in css and "--accent:#0f9b8e" in css   # warm saffron + teal palette
+    assert "--brand:#e07a22" in css and "--accent:#1b7f4f" in css   # saffron + India green
     assert "__" not in t                       # all template placeholders resolved
 
 
@@ -377,7 +378,7 @@ def test_relevant_miss_uses_web_fallback_and_suggests_add(no_results, monkeypatc
     out = assistant.reply([{"role": "user", "content": "what is diwali about"}])
     assert out["provider"] == "web"
     assert "festival of lights" in out["reply"]
-    assert out["suggest_add"]["url"].endswith("/submit")
+    assert out["suggest_add"]["url"].endswith("/add-business")
 
 
 def test_local_miss_goes_to_discovery_and_invites_contribution(no_results, monkeypatch):

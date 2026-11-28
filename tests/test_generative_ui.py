@@ -158,7 +158,7 @@ def test_the_map_payload_reuses_mapview():
 
 # ------------------------------------------------------------------ the client layer
 def test_chat_page_loads_the_map_client_and_styles():
-    t = _client.get("/").text
+    t = _client.get("/chat").text
     assert '<link rel="stylesheet" href="/map.css">' in t
     assert '<script src="/map.js">' in t
     # the client must load before anything that calls into it
@@ -168,7 +168,7 @@ def test_chat_page_loads_the_map_client_and_styles():
 
 
 def test_chat_page_ships_every_renderer():
-    t = _client.get("/").text
+    t = _client.get("/chat").text
     for fn in ("function answerMap(", "function followupRow(", "function showCompare(",
                "function applyRefinement("):
         assert fn in t, f"missing {fn}"
@@ -177,7 +177,7 @@ def test_chat_page_ships_every_renderer():
 
 def test_both_transports_pass_the_payload_to_one_renderer():
     """The streaming and blocking paths must render identically; two renderers would drift."""
-    t = _client.get("/").text
+    t = _client.get("/chat").text
     assert "fillBot(content,reply,cards,suggest,contribute,mapData,fups)" in t
     assert "data.map,data.followups" in t                       # blocking
     assert "fin.map,fin.followups" in t                         # streaming
@@ -185,7 +185,7 @@ def test_both_transports_pass_the_payload_to_one_renderer():
 
 def test_compare_table_escapes_listing_text():
     """Names and tags are scraper/user data and reach innerHTML, so they go through cesc()."""
-    t = _client.get("/").text
+    t = _client.get("/chat").text
     assert "function cesc(" in t and "d.textContent=" in t
     assert "cesc(c.name" in t and "cesc(c.phone)" in t
 
@@ -193,7 +193,7 @@ def test_compare_table_escapes_listing_text():
 def test_inline_map_defers_tiles_until_opened():
     """The chat map is a <details> like the others, so an answer costs no tile requests until the
     visitor asks for the map. This is the OSM politeness guarantee, inherited not re-implemented."""
-    assert "det.className='imap'" in _client.get("/").text      # the chat wrapper is a <details>
+    assert "det.className='imap'" in _client.get("/chat").text      # the chat wrapper is a <details>
     assert "det.addEventListener('toggle'" in _client.get("/map.js").text   # shared client defers
 
 

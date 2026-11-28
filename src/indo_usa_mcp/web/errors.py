@@ -15,7 +15,7 @@ from .theme import head_tags
 _ERR_TMPL = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <title>{code} · {plat}</title><link rel="icon" type="image/svg+xml" href="/icon.svg">
-<meta name="theme-color" content="#e8772e" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#b4530f" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
 {themehead}<style>
 body{{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);
@@ -36,18 +36,31 @@ a.btn{{display:inline-block;background:var(--brand-fill);color:var(--on-brand);b
 
 
 def _error_page(code: int, title: str, message: str) -> str:
-    # Lazily pull the shared nav; never let it break the (esp. 500) error page.
+    """The error page in the site shell; falls back to a self-contained template if the shell itself
+    cannot render (the 500 handler must never fail)."""
+    try:
+        from . import shell
+        body = (f"<div class='card' style='text-align:center;padding:36px 24px;max-width:520px;margin:4vh auto'>"
+                f"<div style='font-size:60px;font-weight:800;color:var(--brand);line-height:1'>{code}</div>"
+                f"<h1 style='font-size:22px;margin:10px 0 8px'>{html.escape(title)}</h1>"
+                f"<p class='muted' style='margin:0 0 18px'>{html.escape(message)}</p>"
+                f"<a class='btn btn-primary' href='/'>Go to the homepage</a> "
+                f"<a class='btn btn-ghost' href='/chat'>Ask {html.escape(settings.assistant_name)}</a>"
+                "<p class='muted' style='margin:18px 0 0;font-size:14px'><a href='/browse'>Browse</a> · "
+                "<a href='/about'>About</a> · <a href='/contact'>Contact</a></p></div>")
+        return shell.page(f"{code} · {title}", body, noindex=True, status=code).body.decode()
+    except Exception:
+        pass
     lang = "en"
     try:
-        from .common import NAV_CSS, nav_html, tabbar_html
         from .i18n import html_lang
-        nav, navcss, tabbar, lang = nav_html(), NAV_CSS, tabbar_html(), html_lang()
+        lang = html_lang()
     except Exception:
-        nav, navcss, tabbar = "", "", ""
+        pass
     return _ERR_TMPL.format(code=code, title=html.escape(title), message=html.escape(message),
                             plat=html.escape(settings.platform_name),
-                            aname=html.escape(settings.assistant_name), nav=nav, navcss=navcss,
-                            themehead=head_tags(), tabbar=tabbar, lang=lang)
+                            aname=html.escape(settings.assistant_name), nav="", navcss="",
+                            themehead=head_tags(), tabbar="", lang=lang)
 
 
 def not_found(request: Request, exc: Exception) -> HTMLResponse:

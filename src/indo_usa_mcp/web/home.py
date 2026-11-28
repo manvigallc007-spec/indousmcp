@@ -1,0 +1,367 @@
+"""The homepage: a balanced dashboard of Indian America, personalised to the viewer's city.
+
+Hero (headline + the What/Where search + popular searches) → category tiles → compact rows for deals,
+new businesses, events this week, news and movies → the "Add your business" banner. Every row pulls
+from live data, degrades to nothing when empty, and the assembled body is cached for a few minutes per
+(city, language) because this is the busiest page on the site. Nothing here can raise.
+"""
+
+from __future__ import annotations
+
+import html
+import time
+
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.routing import Route
+
+from .. import db, verticals
+from ..config import settings
+from . import cards, i18n, shell
+from .icons import cat_icon, icon
+
+_esc = lambda s: html.escape(str(s), quote=True) if s not in (None, "") else ""  # noqa: E731
+
+_POPULAR = [("Biryani", "biryani"), ("Temples", "temple"), ("Indian grocery", "grocery"),
+            ("Dentist", "dentist"), ("Sweets", "sweets"), ("Threading", "threading"),
+            ("Immigration lawyer", "immigration lawyer"), ("Garba", "garba")]
+
+_BIZ_VERTICALS = ["restaurants", "groceries", "sweets", "salons", "temples", "apparel", "studios", "professionals"]
+_CARD_COLS = ("id, name, address_full, city, state, lat, lng, phone, website, description, tags, languages, "
+              "is_claimed, rating, rating_count, community_rating, community_rating_count, photo_url, hours_json, "
+              "created_at, (is_featured AND (featured_until IS NULL OR featured_until > now())) AS is_featured")
+
+_CACHE: dict[tuple, tuple[float, str]] = {}
+_TTL = 180.0
+_COUNTS: dict[str, object] = {"at": 0.0, "v": {}}
+
+
+def _counts() -> dict[str, int]:
+    now = time.time()
+    if now - float(_COUNTS["at"]) < 900 and _COUNTS["v"]:
+        return _COUNTS["v"]                                   # type: ignore[return-value]
+    out: dict[str, int] = {}
+    for v in verticals.VERTICALS:
+        try:
+            out[v] = db.query_one(f"SELECT count(*) AS n FROM {verticals._table(v)} "
+                                  f"WHERE deleted_at IS NULL AND is_active")["n"]
+        except Exception:
+            out[v] = 0
+    _COUNTS["at"], _COUNTS["v"] = now, out
+    return out
+
+
+def _section(title: str, ic: str, more_href: str, more_label: str, inner: str, sub: str = "") -> str:
+    if not inner:
+        return ""
+    return (f"<section class='sec'><div class='sec-h'><div><h2>{icon(ic, 20)}{title}</h2>"
+            + (f"<div class='muted' style='font-size:13.5px'>{sub}</div>" if sub else "") +
+            f"</div><a href='{more_href}'>{more_label} {icon('arrow-right', 14)}</a></div>{inner}</section>")
+
+
+# ------------------------------------------------------------------------------- rows
+def _hero(city: str, state: str) -> str:
+    chips = "".join(f"<a class='pop' href='/find?q={_esc(q)}'>{_esc(lbl)}</a>" for lbl, q in _POPULAR)
+    where = f"{city}, {state}" if city else ""
+    loc_line = (f"<p class='hero-loc'>{icon('map-pin', 14)} Showing <b>{_esc(where)}</b> · "
+                f"<a href='/loc?clear=1&next=/'>{_esc(i18n.tr('change_city'))}</a></p>" if city else
+                f"<p class='hero-loc'>{icon('map-pin', 14)} Type a city in the search box, or use "
+                f"<b>{_esc(i18n.tr('near_me'))}</b>.</p>")
+    return (
+        "<section class='hero'>"
+        f"<h1>Find Indian America, near you</h1>"
+        "<p class='hero-sub'>Restaurants, temples, groceries, doctors, salons, events and deals for the Indian "
+        "community across the USA — in one place.</p>"
+        f"<div class='hero-search'>{shell.search_form('', where)}</div>"
+        f"<div class='pops'><span class='muted'>Popular:</span>{chips}</div>"
+        f"{loc_line}</section>")
+
+
+def _categories() -> str:
+    counts = _counts()
+    cells = ""
+    for v in shell.TOP_CATEGORIES:
+        cfg = verticals.VERTICALS.get(v)
+        if not cfg:
+            continue
+        n = counts.get(v, 0)
+        href = "/events" if v == "events" else f"/browse/{v}"
+        cells += (f"<a class='cat' href='{href}' style='--c:var(--cat-{v})'><span class='cat-ic'>{cat_icon(v, 24)}</span>"
+                  f"<b>{_esc(cfg['label'])}</b><span class='cat-n'>{n:,}</span></a>")
+    cells += (f"<a class='cat cat-all' href='/browse'><span class='cat-ic'>{icon('layout', 24)}</span>"
+              f"<b>{_esc(i18n.tr('nav_all_categories'))}</b><span class='cat-n'>{len(verticals.VERTICALS)} categories</span></a>")
+    return f"<section class='sec cats'><div class='catgrid2'>{cells}</div></section>"
+
+
+def _deals(city: str, state: str) -> str:
+    try:
+        from .. import deals, owner_content
+        rows = owner_content.live_offers(city=city or None, state=state or None, limit=4)
+        sub = f"in {city}" if city and rows else ""
+        if len(rows) < 4:                                      # pad with national deals
+            seen = {(o.get("source"), o.get("external_id"), o.get("listing_id")) for o in rows}
+            for o in owner_content.live_offers(limit=12):
+                k = (o.get("source"), o.get("external_id"), o.get("listing_id"))
+                if k not in seen:
+                    rows.append(o); seen.add(k)
+                if len(rows) >= 4:
+                    break
+        inner = ""
+        for o in rows[:4]:
+            loc = ", ".join(x for x in ((o.get("city") or "").title(), (o.get("state") or "").upper()) if x)
+            price = deals.price_label(o) if o.get("partner") else ""
+            ends = deals.ends_label(o) if o.get("expires_at") else ""
+            meta = " · ".join(x for x in (_esc(o.get("name")), _esc(loc), _esc(price), _esc(ends)) if x)
+            img = (f"<img src='{_esc(o['image_url'])}' alt='' loading='lazy' onerror='this.remove()'>"
+                   if o.get("image_url") else f"<span class='dc-ph'>{icon('ticket', 26)}</span>")
+            if o.get("partner"):                               # coupons open on DealsBanana, never here
+                inner += (f"<a class='dcard' href='{_esc(o['url'])}' target='_blank' rel='noopener'>"
+                          f"<span class='dc-media'>{img}</span><span class='dc-body'><span class='pill pill-deal'>"
+                          f"{icon('ticket', 12)}DealsBanana</span><b>{_esc(o.get('title'))}</b><span class='dc-meta'>{meta}</span>"
+                          f"<span class='dc-cta'>Claim on DealsBanana {icon('external', 13)}</span></span></a>")
+            else:
+                href = o.get("url") or f"/listing/{o.get('vertical')}/{o.get('listing_id')}"
+                inner += (f"<a class='dcard' href='{_esc(href)}'>"
+                          f"<span class='dc-media'>{img}</span><span class='dc-body'><span class='pill pill-brand'>{icon('tag', 12)}Offer</span>"
+                          f"<b>{_esc(o.get('title'))}</b><span class='dc-meta'>{meta}</span></span></a>")
+        return _section("Deals &amp; offers", "ticket", "/deals", "All deals", f"<div class='dgrid'>{inner}</div>" if inner else "", sub)
+    except Exception:
+        return ""
+
+
+def _new_businesses(city: str, state: str) -> str:
+    try:
+        from .. import hours
+        merged: list[dict] = []
+        for v in _BIZ_VERTICALS:
+            try:
+                tbl = verticals._table(v)
+                where = "deleted_at IS NULL AND is_active AND name IS NOT NULL"
+                params: list = []
+                if city and state:
+                    where += " AND lower(city) = lower(%s) AND lower(state) = lower(%s)"
+                    params = [city, state]
+                for r in db.query(f"SELECT {_CARD_COLS} FROM {tbl} WHERE {where} ORDER BY created_at DESC LIMIT 3", params):
+                    r["vertical"] = v
+                    merged.append(r)
+            except Exception:
+                continue
+        merged.sort(key=lambda r: r.get("created_at") or 0, reverse=True)
+        rows = merged[:3]
+        if not rows and city:                                  # thin city -> national
+            return _new_businesses("", "")
+        hours.annotate(rows)
+        inner = cards.cards_grid(rows, None, show_vertical=True, back="/") if rows else ""
+        return _section("New on " + _esc(settings.platform_name), "sparkles", "/browse", "Browse all", inner,
+                        f"Recently added {'in ' + _esc(city) if city else 'across the USA'}")
+    except Exception:
+        return ""
+
+
+def _events(city: str, state: str) -> str:
+    try:
+        from ..events import queries as eq
+        rows = eq.get_indian_events(limit=4, city=city or None, state=state or None).get("results", [])
+        if not rows and city:
+            rows = eq.get_indian_events(limit=4).get("results", [])
+        inner = ""
+        for e in rows:
+            dt = e.get("start_at")
+            day = dt.strftime("%d") if hasattr(dt, "strftime") else ""
+            mon = dt.strftime("%b") if hasattr(dt, "strftime") else ""
+            when = dt.strftime("%a · %I:%M %p").replace(" 0", " ") if hasattr(dt, "strftime") else ""
+            loc = ", ".join(x for x in (e.get("venue_name"), e.get("city")) if x)
+            inner += (f"<a class='ecard' href='/events'><span class='e-date'><b>{day}</b><span>{mon}</span></span>"
+                      f"<span class='e-body'><b>{_esc(e.get('name') or 'Event')}</b>"
+                      f"<span class='muted'>{_esc(when)}{' · ' if when and loc else ''}{_esc(loc)}</span></span></a>")
+        return _section("Events this week", "calendar", "/events", "All events", f"<div class='egrid'>{inner}</div>" if inner else "")
+    except Exception:
+        return ""
+
+
+def _news() -> str:
+    try:
+        from .. import articles, news
+        inner = ""
+        if articles.enabled():
+            for a in articles.latest(limit=2):
+                inner += (f"<a class='ncard lead' href='/article/{_esc(a['slug'])}'><span class='pill pill-brand'>Roundup</span>"
+                          f"<b>{_esc(a.get('title'))}</b><span class='muted'>{_esc((a.get('dek') or '')[:140])}</span></a>")
+        for n in news.latest(limit=4):
+            when = n["published_at"].strftime("%b %d") if hasattr(n.get("published_at"), "strftime") else ""
+            inner += (f"<a class='ncard' href='{_esc(n['url'])}' target='_blank' rel='noopener nofollow'>"
+                      f"<b>{_esc(n['title'])}</b><span class='muted'>{_esc(n.get('source'))}{' · ' + when if when else ''}</span></a>")
+        return _section("News for Indians in the USA", "newspaper", "/articles", "All news", f"<div class='ngrid'>{inner}</div>" if inner else "")
+    except Exception:
+        return ""
+
+
+def _today_and_movies() -> str:
+    today_card = ""
+    try:
+        from .. import festivals, today
+        nf = festivals.next_festival()
+        tithi = today.approx_tithi()
+        parts = []
+        if nf:
+            d = nf["days_until"]
+            when = "is today" if d == 0 else ("is tomorrow" if d == 1 else f"in {d} days")
+            parts.append(f"<b>{_esc(nf.get('emoji'))} {_esc(nf['name'])}</b> {when}")
+        if tithi:
+            parts.append(f"{_esc(tithi.replace(' (approx.)', ''))} <span class='muted'>(tithi, approx.)</span>")
+        if parts:
+            today_card = (f"<a class='tcard' href='/today'><span class='pill pill-brand'>{icon('sun', 12)}Today</span>"
+                          f"<span class='t-body'>{' · '.join(parts)}</span><span class='muted'>Your daily briefing →</span></a>")
+    except Exception:
+        pass
+    movies_html = ""
+    try:
+        from .. import movies
+        rows = movies.list_in_theaters(limit=6)
+        if rows:
+            posters = "".join(
+                f"<a class='mv' href='/movies' title='{_esc(m.get('title'))}'>"
+                + (f"<img src='{_esc(m['poster_url'])}' alt='{_esc(m.get('title'))}' loading='lazy' onerror='this.remove()'>"
+                   if m.get("poster_url") else f"<span class='mv-ph'>{icon('film', 22)}</span>")
+                + f"<span>{_esc(m.get('title'))}</span></a>" for m in rows)
+            movies_html = (f"<div class='mvwrap'><div class='sec-h'><h2>{icon('film', 20)}Indian movies in US theaters</h2>"
+                           f"<a href='/movies'>Showtimes {icon('arrow-right', 14)}</a></div><div class='mvrow'>{posters}</div></div>")
+    except Exception:
+        pass
+    if not (today_card or movies_html):
+        return ""
+    return f"<section class='sec twocol'>{today_card}{movies_html}</section>"
+
+
+def _owner_banner() -> str:
+    return (
+        "<section class='sec obanner'><div>"
+        f"<span class='pill pill-ok'>{icon('badge-check', 12)}Free</span>"
+        "<h2>Own an Indian business? Get found.</h2>"
+        "<p>Claim or add your listing in two minutes. Appear in search, on the map, in Dost's answers and "
+        "in AI assistants — with your photos, hours, deals and reviews.</p>"
+        f"<a class='btn btn-primary' href='/add-business'>{icon('plus', 16)}{_esc(i18n.tr('nav_add_business'))}</a> "
+        f"<a class='btn btn-ghost' href='/for-business'>How it works</a>"
+        "</div><div class='ob-stats'>"
+        + "".join(f"<div><b>{n}</b><span>{lbl}</span></div>" for n, lbl in _stats()) +
+        "</div></section>")
+
+
+def _stats() -> list[tuple[str, str]]:
+    c = _counts()
+    biz = sum(v for k, v in c.items() if k != "events")
+    return [(f"{biz:,}", "businesses listed"), (f"{len(verticals.VERTICALS)}", "categories"),
+            ("3", "languages: English · हिंदी · తెలుగు"), ("Free", "to list, forever")]
+
+
+# ------------------------------------------------------------------------------- page
+def _body(city: str, state: str) -> str:
+    return (_hero(city, state) + _categories() + _deals(city, state) + _new_businesses(city, state)
+            + _events(city, state) + _news() + _today_and_movies() + _owner_banner())
+
+
+def home(request: Request) -> HTMLResponse:
+    v = shell.viewer()
+    city, state = v.get("city", ""), v.get("state", "")
+    key = (city.lower(), state, i18n.lang(), bool(v.get("email")))
+    now = time.time()
+    hit = _CACHE.get(key)
+    if hit and now - hit[0] < _TTL:
+        body = hit[1]
+    else:
+        try:
+            body = _body(city, state)
+        except Exception:
+            body = _hero(city, state) + _categories()
+        if len(_CACHE) > 200:
+            _CACHE.clear()
+        _CACHE[key] = (now, body)
+    base = settings.public_web_url.rstrip("/")
+    desc = (f"{settings.platform_name} — the guide to Indian America. Find Indian restaurants, temples, groceries, "
+            f"doctors, salons, events and deals near you across the USA, or ask {settings.assistant_name}.")
+    import json
+    jsonld = json.dumps([
+        {"@context": "https://schema.org", "@type": "WebSite", "name": settings.platform_name, "url": base + "/",
+         "potentialAction": {"@type": "SearchAction", "target": f"{base}/find?q={{search_term_string}}",
+                             "query-input": "required name=search_term_string"}},
+        {"@context": "https://schema.org", "@type": "Organization", "name": settings.platform_name,
+         "url": base + "/", "logo": base + "/logo"},
+    ], ensure_ascii=False)
+    return shell.page(f"{settings.platform_name} — {settings.platform_tagline}", body, desc=desc,
+                      canonical=base + "/", jsonld=jsonld, css=CSS, active="/", header_search=False)
+
+
+def explore_redirect(request: Request) -> RedirectResponse:
+    return RedirectResponse("/", status_code=301)
+
+
+CSS = cards.CSS + """
+ .hero{text-align:center;padding:34px 0 10px;max-width:860px;margin:0 auto}
+ .hero h1{font-size:clamp(30px,4.6vw,46px);margin:0 0 10px}
+ .hero-sub{color:var(--ink-2);font-size:17px;margin:0 auto 22px;max-width:640px}
+ .hero-search .hsearch{border-radius:var(--r-xl);background:var(--panel);box-shadow:var(--shadow-3);border-color:var(--line)}
+ .hero-search .hsearch input{font-size:16px;padding:14px 0}
+ .hero-search .hs-go{padding:0 22px;font-size:15px}
+ .pops{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;margin:16px 0 6px;font-size:13.5px}
+ .pop{border:1px solid var(--line-2);background:var(--panel);border-radius:var(--r-pill);padding:6px 12px;color:var(--ink-2);font-weight:600;text-decoration:none}
+ .pop:hover{border-color:var(--brand);color:var(--brand-strong);text-decoration:none}
+ .hero-loc{color:var(--muted);font-size:13.5px;margin:10px 0 0}
+ .cats{margin-top:26px}
+ .catgrid2{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+ .cat{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;background:var(--panel);border:1px solid var(--line);
+   border-radius:var(--r-xl);padding:18px 10px 14px;color:var(--ink);text-decoration:none;transition:.15s;--c:var(--brand-strong)}
+ .cat:hover{transform:translateY(-3px);box-shadow:var(--shadow-3);border-color:color-mix(in srgb,var(--c) 40%,var(--line));text-decoration:none}
+ .cat-ic{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 12%,var(--panel))}
+ .cat b{font-size:14.5px} .cat-n{font-size:12.5px;color:var(--muted)}
+ .cat-all{border-style:dashed}
+ .dgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+ .dcard{display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-xl);overflow:hidden;
+   color:var(--ink);text-decoration:none;transition:.15s}
+ .dcard:hover{transform:translateY(-2px);box-shadow:var(--shadow-3);text-decoration:none}
+ .dc-media{display:block;aspect-ratio:16/9;background:color-mix(in srgb,var(--cat-deals) 10%,var(--panel-2));position:relative}
+ .dc-media img{width:100%;height:100%;object-fit:cover;display:block}
+ .dc-ph{position:absolute;inset:0;display:grid;place-items:center;color:var(--cat-deals)}
+ .dc-body{display:flex;flex-direction:column;gap:5px;padding:12px 14px 14px;flex:1}
+ .dc-body>b{font-size:15px;line-height:1.3} .dc-meta{color:var(--muted);font-size:12.5px}
+ .dc-cta{margin-top:auto;padding-top:6px;color:var(--brand-strong);font-weight:700;font-size:13px;display:inline-flex;gap:4px;align-items:center}
+ .dc-body .pill{align-self:flex-start;padding:3px 8px;font-size:11.5px}
+ .egrid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+ .ecard{display:flex;gap:14px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 14px;
+   color:var(--ink);text-decoration:none;transition:.15s}
+ .ecard:hover{box-shadow:var(--shadow-3);text-decoration:none}
+ .e-date{display:flex;flex-direction:column;align-items:center;justify-content:center;width:54px;height:54px;border-radius:14px;flex:0 0 auto;
+   background:color-mix(in srgb,var(--cat-events) 12%,var(--panel));color:var(--cat-events);line-height:1}
+ .e-date b{font-size:20px} .e-date span{font-size:11px;font-weight:700;text-transform:uppercase}
+ .e-body{display:flex;flex-direction:column;gap:2px;min-width:0} .e-body b{font-size:15px;line-height:1.3}
+ .e-body .muted{font-size:13px}
+ .ngrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+ .ncard{display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px 16px;
+   color:var(--ink);text-decoration:none;transition:.15s}
+ .ncard:hover{box-shadow:var(--shadow-3);text-decoration:none} .ncard b{font-size:15px;line-height:1.35}
+ .ncard .muted{font-size:13px} .ncard.lead{grid-row:span 2;background:var(--brand-tint);border-color:var(--brand-tint-2)}
+ .ncard .pill{align-self:flex-start;padding:3px 8px;font-size:11.5px}
+ .twocol{display:grid;grid-template-columns:1fr 2fr;gap:18px;align-items:start}
+ .tcard{display:flex;flex-direction:column;gap:8px;background:linear-gradient(135deg,var(--brand-tint),var(--warm-tint));border:1px solid var(--warm-line);
+   border-radius:var(--r-xl);padding:18px;color:var(--ink);text-decoration:none;min-height:150px}
+ .tcard .pill{align-self:flex-start} .t-body{font-size:16px;line-height:1.45}
+ .mvwrap .sec-h{margin-bottom:10px}
+ .mvrow{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+ .mv{display:flex;flex-direction:column;gap:6px;color:var(--ink);text-decoration:none;font-size:12.5px;font-weight:600}
+ .mv img,.mv-ph{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:var(--r-md);background:var(--panel-2);display:grid;place-items:center;color:var(--muted)}
+ .mv span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .obanner{display:grid;grid-template-columns:1.4fr 1fr;gap:24px;align-items:center;background:var(--panel);border:1px solid var(--line);
+   border-radius:var(--r-2xl);padding:30px 32px;box-shadow:var(--shadow-2)}
+ .obanner h2{margin:10px 0 8px;font-size:26px;letter-spacing:-.02em} .obanner p{color:var(--ink-2);margin:0 0 18px;max-width:520px}
+ .ob-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+ .ob-stats div{background:var(--bg);border-radius:var(--r-lg);padding:14px 16px;display:flex;flex-direction:column}
+ .ob-stats b{font-size:24px;letter-spacing:-.02em;color:var(--brand-strong)} .ob-stats span{font-size:12.5px;color:var(--muted)}
+ @media(max-width:980px){.catgrid2{grid-template-columns:repeat(3,1fr)}.dgrid{grid-template-columns:repeat(2,1fr)}.ngrid{grid-template-columns:1fr 1fr}
+   .mvrow{grid-template-columns:repeat(4,1fr)}.twocol,.obanner{grid-template-columns:1fr}}
+ @media(max-width:560px){.hero{padding-top:18px}.catgrid2{grid-template-columns:repeat(2,1fr)}.dgrid,.egrid,.ngrid{grid-template-columns:1fr}
+   .ncard.lead{grid-row:auto}.mvrow{grid-template-columns:repeat(3,1fr)}.obanner{padding:22px 18px}.ob-stats{grid-template-columns:1fr 1fr}}
+"""
+
+routes = [
+    Route("/", home, methods=["GET"]),
+    Route("/explore", explore_redirect, methods=["GET"]),
+]

@@ -731,7 +731,7 @@ def _thin_contribute(query: str, filters: dict | None, cards: list) -> dict | No
 def _suggest_add(query: str) -> dict:
     base = settings.public_web_url.rstrip("/")
     v = _guess_vertical(query)
-    url = f"{base}/submit" + (f"?vertical={v}" if v else "")
+    url = f"{base}/add-business" + (f"?vertical={v}" if v else "")
     return {"label": "➕ Add it to the directory", "url": url, "vertical": v}
 
 

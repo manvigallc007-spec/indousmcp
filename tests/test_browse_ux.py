@@ -30,7 +30,7 @@ def test_find_keyword_search_returns_cards():
     try:
         r = _client.get("/find", params={"q": "ZZTEST Biryani", "city": _CITY})
         assert r.status_code == 200
-        assert "shero" in r.text and f"/listing/restaurants/{rid}" in r.text
+        assert "class='hsearch" in r.text and f"/listing/restaurants/{rid}" in r.text
     finally:
         db.execute("DELETE FROM restaurants WHERE id=%s", (rid,))
 
@@ -47,7 +47,7 @@ def test_find_near_me_lists_by_distance():
 
 def test_browse_root_has_search_hero():
     r = _client.get("/browse")
-    assert "shero" in r.text and "Near me" in r.text and "/find" in r.text
+    assert "class='hsearch" in r.text and "naNear(" in r.text and "action='/find'" in r.text
 
 
 # --------------------------------------------------------------- browse-city filters

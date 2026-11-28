@@ -62,11 +62,12 @@ def test_referral_attribution_first_touch_and_no_self():
 
 # --------------------------------------------------------------- /me + registration wiring
 def test_me_shows_invite_link_and_count(monkeypatch):
+    from indo_usa_mcp.web import account
     e = "zztest_ref_me@example.com"
-    monkeypatch.setattr(me_mod, "portal_email", lambda req: e)
+    monkeypatch.setattr(account, "portal_email", lambda req: e)
     try:
         accounts.attribute_referral("zztest_joiner@example.com", accounts.ensure_referral_code(e))
-        html = _client.get("/me").text
+        html = _client.get("/account").text
         code = accounts.ensure_referral_code(e)
         assert "Invite friends" in html and f"ref={code}" in html
         assert "1</b> joined via you" in html
@@ -75,5 +76,5 @@ def test_me_shows_invite_link_and_count(monkeypatch):
 
 
 def test_register_form_carries_ref():
-    html = _client.get("/portal/register?ref=abc12345").text
+    html = _client.get("/signup?ref=abc12345").text
     assert "name='ref' value='abc12345'" in html

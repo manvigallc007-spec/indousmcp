@@ -91,11 +91,12 @@ def test_manage_page_shows_performance_panel(monkeypatch):
 
 
 def test_dashboard_shows_views(monkeypatch):
+    from indo_usa_mcp.web import account
     rid = _mk_owned()
     try:
         analytics.log_listing_event("restaurants", rid, "view")
-        monkeypatch.setattr(portal, "portal_email", lambda req: _E)
-        html = _client.get("/portal").text
+        monkeypatch.setattr(account, "portal_email", lambda req: _E)
+        html = _client.get("/account/business").text
         assert "views (30d)" in html and f"/portal/listing/restaurants/{rid}" in html
     finally:
         _cleanup(rid)

@@ -608,17 +608,50 @@ async def events_action(request: Request) -> HTMLResponse:
 def claims(request: Request) -> HTMLResponse:
     if (r := require_admin(request)):
         return r
-    rows = db.query(
-        "SELECT c.id, r.name, c.channel, c.status, c.owner_email, c.created_at "
-        "FROM claims c JOIN restaurants r ON r.id=c.restaurant_id "
-        "ORDER BY c.created_at DESC LIMIT 100")
-    trs = "".join(
-        f"<tr><td>{x['id']}</td><td>{esc(x['name'])}</td><td>{esc(x['channel'])}</td>"
-        f"<td>{esc(x['status'])}</td><td>{esc(x['owner_email'])}</td>"
-        f"<td class='muted'>{esc(x['created_at'])}</td></tr>" for x in rows)
-    body = (f"<table><tr><th>ID</th><th>Listing</th><th>Channel</th><th>Status</th>"
-            f"<th>Owner</th><th>Created</th></tr>{trs}</table>")
+    from .. import ownership
+    rows = ownership.review_queue(150)
+    msg = request.query_params.get("ok")
+    banner = f"<p class='ok'>✓ {esc(msg)}</p>" if msg else ""
+    trs = ""
+    for x in rows:
+        act = ""
+        if x["status"] in ("pending", "sent") and x.get("method") in ("proof", None):
+            act = (f"<form method='post' action='/admin/claims/action' class='inline'><input type='hidden' name='id' value='{x['id']}'>"
+                   "<button name='do' value='approve'>Approve</button> <button name='do' value='reject' class='btn gray'>Reject</button></form>")
+        proof = (f"<a href='/uploads/{esc(x['proof_path'])}' target='_blank' rel='noopener'>view proof</a>"
+                 if x.get("proof_path") else "")
+        trs += (f"<tr><td>{x['id']}</td><td><a href='/listing/{esc(x['vertical'])}/{x['record_id']}' target='_blank'>{esc(x['listing_name'])}</a>"
+                f"<br><span class='muted'>{esc(x['vertical'])} · {esc(x.get('city'))}, {esc(x.get('state'))}</span></td>"
+                f"<td>{esc(x.get('method') or x.get('channel') or '')}<br>{proof}</td>"
+                f"<td class='{'ok' if x['status'] == 'claimed' else ('warn' if x['status'] == 'pending' else '')}'>{esc(x['status'])}</td>"
+                f"<td>{esc(x['owner_email'])}<br><span class='muted'>{esc((x.get('note') or '')[:120])}</span></td>"
+                f"<td class='muted'>{esc(str(x['created_at'])[:16])}</td><td>{act}</td></tr>")
+    body = (banner + "<p class='muted'>Ownership claims. <b>proof</b> = the owner uploaded a document and is waiting for you; "
+            "<b>domain</b> = verified instantly by business-email domain; <b>email</b> = one-time link to the on-file address.</p>"
+            f"<table><tr><th>ID</th><th>Listing</th><th>Method</th><th>Status</th><th>Owner</th><th>Created</th><th></th></tr>{trs}</table>")
     return admin_page("Claims", body, active="Claims")
+
+
+async def claims_action(request: Request) -> HTMLResponse:
+    if (r := require_admin(request)):
+        return r
+    from .. import ownership
+    form = await request.form()
+    try:
+        cid = int(form.get("id") or 0)
+    except (ValueError, TypeError):
+        cid = 0
+    do = form.get("do")
+    if cid and do == "approve":
+        res = ownership.approve(cid)
+        msg = f"Claim {cid} approved — the owner now manages the listing." if res.get("ok") else f"Couldn't approve: {res.get('error')}"
+    elif cid and do == "reject":
+        ownership.reject(cid)
+        msg = f"Claim {cid} rejected."
+    else:
+        msg = "Nothing done."
+    from urllib.parse import quote
+    return RedirectResponse(f"/admin/claims?ok={quote(msg)}", status_code=303)
 
 
 # ------------------------------------------------------------------------ agents
@@ -981,7 +1014,7 @@ def misses_page(request: Request) -> HTMLResponse:
     body = ("<p class='muted'>Searches (from AI agents and the chatbot) that returned "
             "<b>zero</b> results in the last 60 days — your ranked “what to add next” list. "
             "Fill the top ones via <a href='/admin/data/restaurants/new'>Add listing</a>, owner "
-            "<a href='/submit'>submissions</a>, or by scraping that metro.</p>"
+            "<a href='/add-business'>submissions</a>, or by scraping that metro.</p>"
             + (f"<table><tr><th>Query / filter</th><th>Location</th><th>Misses</th>"
                f"<th>Sources</th><th>Last</th></tr>{rows}</table>"
                if rows else "<p class='muted'>No unmet-demand searches recorded yet.</p>"))
@@ -1031,7 +1064,7 @@ def submissions_page(request: Request) -> HTMLResponse:
                           f"session id):<ul>{items}</ul></div>")
     table = (f"<table><tr><th>Category</th><th>Business</th><th>Contact</th><th></th></tr>{rows}</table>"
              if rows else "<p class='muted'>No pending submissions. Owners add listings at "
-             "<a href='/submit'>/submit</a>.</p>")
+             "<a href='/add-business'>/add-business</a>.</p>")
     return admin_page("Submissions", cards + refund_callout + table, active="Submissions")
 
 
@@ -1629,6 +1662,7 @@ routes = [
     Route("/admin/events", events_page, methods=["GET"]),
     Route("/admin/events", events_action, methods=["POST"]),
     Route("/admin/claims", claims, methods=["GET"]),
+    Route("/admin/claims/action", claims_action, methods=["POST"]),
     Route("/admin/submissions", submissions_page, methods=["GET"]),
     Route("/admin/submissions", submissions_action, methods=["POST"]),
     Route("/admin/photos", photos_page, methods=["GET"]),

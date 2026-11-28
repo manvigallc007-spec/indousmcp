@@ -43,10 +43,10 @@ def test_every_nav_destination_is_reachable_on_a_phone():
 
 
 def test_tab_bar_marks_the_current_destination():
-    html = tabbar_html("/browse")
+    html = tabbar_html("/deals")
     assert "class=on" in html and "aria-current='page'" in html
     # "/" must not match every path, or every page would look like Home
-    assert "aria-current='page'" not in tabbar_html("/browse").split("href='/browse'")[0]
+    assert "aria-current='page'" not in tabbar_html("/deals").split("href='/deals'")[0]
 
 
 def test_home_tab_is_only_active_on_home():
@@ -56,18 +56,19 @@ def test_home_tab_is_only_active_on_home():
 
 
 def test_more_sheet_is_accessible():
+    from indo_usa_mcp.web.common import nav_html
     html = tabbar_html()
-    assert "aria-expanded='false'" in html          # the trigger reports its state
-    assert "aria-controls='na-sheet'" in html
+    head = nav_html()
+    assert "aria-expanded='false'" in head and "aria-controls='na-sheet'" in head   # ☰ reports its state
     assert "aria-modal='true'" in html
-    assert "Escape" in html                         # dismissable from the keyboard
     assert "<div class='navsheet' id='na-sheet' hidden" in html   # starts closed
+    assert "Escape" in _client.get("/").text                      # dismissable from the keyboard
 
 
 def test_chat_bar_does_not_float_over_the_composer():
     """On the chat page the composer owns the bottom edge of a full-height flex column, so the bar
     must join the flow rather than be fixed on top of it."""
-    t = _client.get("/").text
+    t = _client.get("/chat").text
     assert "tabbar is-static" in t
     # and it comes after the composer in document order
     assert t.index("class=\"composer\"") < t.index("tabbar is-static")
@@ -110,7 +111,7 @@ def test_safe_area_is_respected():
 def test_skeletons_are_defined_and_used_while_loading():
     css = _client.get("/theme.css").text
     assert ".sk{" in css and "sk-shimmer" in css
-    t = _client.get("/").text
+    t = _client.get("/chat").text
     assert "function skeletons(" in t
     assert "content.appendChild(skeletons(2))" in t
     assert "aria-hidden" in t          # placeholders are not announced
@@ -118,7 +119,7 @@ def test_skeletons_are_defined_and_used_while_loading():
 
 def test_chat_thread_is_a_live_region():
     """A streamed answer must be announced; without aria-live a screen reader misses it."""
-    assert 'aria-live="polite"' in _client.get("/").text
+    assert 'aria-live="polite"' in _client.get("/chat").text
 
 
 def test_shimmer_stops_for_reduced_motion():
@@ -129,7 +130,7 @@ def test_chat_page_cancels_the_fixed_bar_spacing():
     """The design system reserves bottom room for the FIXED bar. The chat page's bar is static
     inside a 100dvh flex column, so keeping that reservation would leave dead space under the
     composer. The page-local override must survive future edits to its <style> block."""
-    t = _client.get("/").text
+    t = _client.get("/chat").text
     assert "@media(max-width:760px){body{padding-bottom:0}}" in t
     # and the override must come after the stylesheet link, or it loses the tie
     assert t.index('href="/theme.css"') < t.index("@media(max-width:760px){body{padding-bottom:0}}")

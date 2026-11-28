@@ -157,13 +157,31 @@ docker compose -f docker-compose.prod.yml up -d --build web
 ```
 - **Admin:** `http://YOUR_VPS_IP:8080/admin` → log in with `ADMIN_PASSWORD`. Control data,
   approvals, feedback, agents, payments, reports across all verticals.
-- **Owner portal:** `http://YOUR_VPS_IP:8080/portal/login` → owners get a magic-link email
-  (requires SMTP; without SMTP the link is shown on-page for testing).
+- **Accounts (everyone):** `/login` and `/signup`. One account for shoppers and business owners:
+  email + password, an emailed sign-in link (no password), and — when configured — **Continue with
+  Google** and **Continue with Facebook** (see below). Emails need SMTP; without SMTP the links are
+  shown on the page for testing. The hub is `/account` (Saved · My businesses · Alerts & settings).
+- **Add / claim a business:** `/add-business` searches first, then the owner claims an existing
+  listing or adds a new one. Complete, clearly-Indian listings go live instantly; anything else waits
+  in **Admin → Inbox → Submissions**. Claims are proved by business-email domain (instant), a link to
+  the listing's on-file email, or an uploaded document you approve in **Admin → Inbox → Claims**.
+- **Old URLs** (`/portal/login`, `/portal/register`, `/me`, `/submit`, `/explore`) redirect to the new ones.
 - **Daily report:** emailed nightly by the `reporting` agent; on demand:
   `docker compose -f docker-compose.prod.yml exec server python -m indo_usa_mcp.cli report`.
 
 > ⚠️ Put the **Caddy HTTPS proxy** in front before exposing `/admin` publicly, and use a strong
 > `ADMIN_PASSWORD`. Admin over plain HTTP on a public IP is risky.
+
+### Sign-in buttons (optional, free)
+- **Google:** console.cloud.google.com → APIs & Services → Credentials → OAuth client (Web).
+  Authorized redirect URI: `https://namasteamerica.us/portal/google/callback`. Put
+  `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` in `/opt/diaspora/.env`.
+- **Facebook:** developers.facebook.com → your app (the Page-posting app is fine) → add **Facebook
+  Login** → Settings → Valid OAuth Redirect URIs: `https://namasteamerica.us/auth/facebook/callback`.
+  Put `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET` in `/opt/diaspora/.env`. Switch the app to **Live**
+  mode so people other than you can use it (public_profile + email need no App Review).
+- Then `docker compose -f docker-compose.prod.yml up -d web`. A button only appears once its keys are set.
+- Apple sign-in is not included: it needs a paid ($99/yr) Apple developer account.
 
 ## Release runbook (every deploy after the first)
 

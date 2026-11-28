@@ -19,14 +19,12 @@ def _canonical(html_text: str) -> str | None:
 
 
 def test_explore_canonicalizes_to_itself_not_home():
-    # THE bug: /explore's only URL-identity signal (og:url) pointed at "/" -- a DIFFERENT page (the
-    # chat homepage) with different content -- and it had no <link rel="canonical"> at all.
-    r = _client.get("/explore")
-    assert r.status_code == 200
-    can = _canonical(r.text)
-    assert can == f"{_BASE}/explore"
-    assert f'content="{_BASE}/explore"' in r.text          # og:url now matches too
-    assert can != f"{_BASE}/"                               # must NOT point at the chat homepage
+    # /explore was a second, near-duplicate landing page. The dashboard homepage replaced it, so it
+    # now 301s to "/" -- one URL, one canonical, nothing for Search Console to be confused about.
+    r = _client.get("/explore", follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == "/"
+    home = _client.get("/")
+    assert _canonical(home.text) == f"{_BASE}/"
 
 
 def test_home_canonicalizes_to_itself():

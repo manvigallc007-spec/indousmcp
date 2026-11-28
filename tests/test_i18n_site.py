@@ -118,8 +118,8 @@ def test_the_main_menu_follows_the_language():
     c = _client()
     c.get("/lang/hi?next=/about")
     t = c.get("/about").text
-    assert "होम" in t and "समाचार" in t and "ब्राउज़ करें" in t
-    assert ">Browse</a>" not in t                          # not left in English alongside
+    assert "व्यवसाय" in t and "समाचार" in t and "डील्स" in t and "समुदाय" in t
+    assert ">Businesses<" not in t                         # not left in English alongside
 
 
 def test_the_mobile_tab_bar_follows_the_language():

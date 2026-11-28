@@ -1,4 +1,4 @@
-"""Homepage portal (nripage-style feed below the Dost hero) + the news feed (module, RSS parsing with
+"""The dashboard homepage + the news feed (module, RSS parsing with
 network mocked, /news page, agent registration). Real dev DB, ZZTEST rows, try/finally."""
 
 from starlette.testclient import TestClient
@@ -6,7 +6,6 @@ from starlette.testclient import TestClient
 from indo_usa_mcp import db, news, verticals
 from indo_usa_mcp.agents.registry import AGENTS
 from indo_usa_mcp.agents.scheduler import _RUN_ORDER
-from indo_usa_mcp.web import homeportal
 from indo_usa_mcp.web.app import app
 
 _client = TestClient(app)
@@ -15,27 +14,12 @@ _client = TestClient(app)
 # --------------------------------------------------------------- portal
 def test_homepage_renders_portal_below_hero():
     html = _client.get("/").text
-    assert "homeportal" in html and "Explore the data" in html      # portal block present
-    assert 'id="welcome"' in html and "I'm" in html                 # hero still intact above it
+    assert "class='hero'" in html and "Find Indian America" in html        # dashboard hero + search
+    assert "class='hsearch" in html and "name='where'" in html             # What + Where
+    assert "catgrid2" in html and "/browse/restaurants" in html            # category tiles
+    assert "Own an Indian business?" in html and "/add-business" in html   # owner banner
+    # the deeper pages stay reachable from the Community menu
     assert "/insights" in html and "/employers" in html and "/leaderboard" in html
-
-
-def test_portal_render_is_safe_and_has_sections():
-    out = homeportal.render()
-    assert "homeportal" in out
-    # deep-data tiles are always present (static), so the portal is never empty
-    assert "Explore the data" in out
-
-
-def test_portal_newest_business_shows_up():
-    rid = verticals.create_record("restaurants", {"name": "ZZTEST Portal Biz", "city": "Plano",
-                                                  "state": "TX", "lat": 33.0, "lng": -96.7},
-                                  source="test")["id"]
-    try:
-        out = homeportal.render()
-        assert "Newly added businesses" in out and f"/listing/restaurants/{rid}" in out
-    finally:
-        db.execute("DELETE FROM restaurants WHERE id=%s", (rid,))
 
 
 # --------------------------------------------------------------- news module

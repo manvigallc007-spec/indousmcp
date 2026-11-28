@@ -74,24 +74,28 @@ def test_follow_validates_kind_and_vertical():
 
 # --------------------------------------------------------------- /me routes
 def test_me_requires_login():
-    r = _client.get("/me", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/me/login"
+    r = _client.get("/account", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/login?next=/account")
+    assert _client.get("/me", follow_redirects=False).headers["location"] == "/account"   # old URL kept
 
 
 def test_me_home_and_prefs_roundtrip(monkeypatch):
+    from indo_usa_mcp.web import account as account_mod
     monkeypatch.setattr(me_mod, "portal_email", lambda req: _E)
+    monkeypatch.setattr(account_mod, "portal_email", lambda req: _E)
     try:
         r = _client.post("/me/prefs", data={"display_name": "Manvi", "home_city": "Plano",
                                             "home_state": "TX", "languages": "Telugu, English",
                                             "followed_verticals": ["restaurants", "temples"],
                                             "notify_email": "1", "digest_freq": "daily"},
                          follow_redirects=False)
-        assert r.status_code == 303 and "/me?ok=1" in r.headers["location"]
+        assert r.status_code == 303 and "/account/settings?ok=1" in r.headers["location"]
         prof = accounts.get_profile(_E)
         assert prof["display_name"] == "Manvi" and prof["digest_freq"] == "daily"
         assert set(prof["followed_verticals"]) == {"restaurants", "temples"}
-        html = _client.get("/me").text
+        html = _client.get("/account/settings").text
         assert "Manvi" in html and "Telugu, English" in html
+        assert "Manvi" in _client.get("/account").text
     finally:
         _cleanup()
 
@@ -116,7 +120,7 @@ def test_me_save_rejects_open_redirect(monkeypatch):
     try:
         r = _client.post("/me/save", data={"vertical": "restaurants", "id": str(rid),
                                            "next": "https://evil.example.com"}, follow_redirects=False)
-        assert r.headers["location"] == "/me"          # external next rejected -> safe fallback
+        assert r.headers["location"] == "/account/saved"   # external next rejected -> safe fallback
     finally:
         _cleanup(rid)
 
@@ -127,9 +131,13 @@ def test_listing_save_button_toggles_for_signed_in_user(monkeypatch):
     rid = _mk_listing()
     try:
         html = _client.get(f"/listing/restaurants/{rid}").text
-        assert "♡ Save" in html and "/me/save" in html          # not saved yet
+        assert "/me/save" in html and "qa-save is-on" not in html     # not saved yet
         accounts.save_place(_E, "restaurants", rid)
         html2 = _client.get(f"/listing/restaurants/{rid}").text
-        assert "♥ Saved" in html2 and "/me/unsave" in html2     # now shows saved state
+        assert "/me/unsave" in html2 and "qa-save is-on" in html2     # now shows saved state
+        # anonymous visitors are sent to sign in, then back to this listing
+        monkeypatch.setattr(reviews_mod, "portal_email", lambda req: None)
+        anon = _client.get(f"/listing/restaurants/{rid}").text
+        assert f"/login?next=/listing/restaurants/{rid}" in anon
     finally:
         _cleanup(rid)

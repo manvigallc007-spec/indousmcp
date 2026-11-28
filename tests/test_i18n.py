@@ -23,11 +23,11 @@ def test_page_lang_cookie_then_accept_then_default():
 
 def test_submit_form_renders_in_telugu_and_hindi():
     te = i18n.t(_R("te"))
-    body = TestClient(app, cookies={"lang": "te"}).get("/submit").text
-    assert te["add_business"] in body and te["submit_for_review"] in body
-    assert "Add your business" not in body                          # actually translated, not English
+    body = TestClient(app, cookies={"lang": "te"}).get("/add-business").text
+    assert te["add_business"] in body                               # the page title
+    assert "<title>Add your business" not in body                   # actually translated, not English
     hi = i18n.t(_R("hi"))
-    assert hi["add_business"] in TestClient(app, cookies={"lang": "hi"}).get("/submit").text
+    assert hi["add_business"] in TestClient(app, cookies={"lang": "hi"}).get("/add-business").text
 
 
 def test_submit_form_defaults_to_english():

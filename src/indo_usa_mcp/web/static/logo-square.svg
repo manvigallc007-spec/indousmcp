@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Namaste America">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f5a04a"/>
+      <stop offset="1" stop-color="#b4530f"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#g)"/>
+  <!-- lotus: five petals, the centre one tallest -->
+  <g fill="#fff" fill-opacity=".96">
+    <path d="M32 14c4.2 5.6 6.4 12 6.4 19.2 0 5.6-2.6 10.2-6.4 13.6-3.8-3.4-6.4-8-6.4-13.6C25.6 26 27.8 19.6 32 14Z"/>
+    <path d="M21.6 21.6c5 2.4 8.6 7 9.8 12.6-1.8 5.4-5.8 9.6-11 11.4-1.2-3.6-1.4-7.6-.4-11.6.4-4.4.8-8.6 1.6-12.4Z" fill-opacity=".85"/>
+    <path d="M42.4 21.6c-5 2.4-8.6 7-9.8 12.6 1.8 5.4 5.8 9.6 11 11.4 1.2-3.6 1.4-7.6.4-11.6-.4-4.4-.8-8.6-1.6-12.4Z" fill-opacity=".85"/>
+    <path d="M12.8 32.4c5.8-.2 11 2.6 14.2 7-2.2 4.2-6.2 7.4-11 8.4-2.2-4.4-3.4-9.6-3.2-15.4Z" fill-opacity=".7"/>
+    <path d="M51.2 32.4c-5.8-.2-11 2.6-14.2 7 2.2 4.2 6.2 7.4 11 8.4 2.2-4.4 3.4-9.6 3.2-15.4Z" fill-opacity=".7"/>
+  </g>
+  <!-- the water line -->
+  <path d="M16 50c4 2.6 8.6 3.6 16 3.6s12-1 16-3.6" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

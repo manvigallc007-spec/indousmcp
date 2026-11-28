@@ -16,15 +16,10 @@ from starlette.routing import Route
 # Drop the real brand logo here (e.g. static/logo.png) and it's served at /logo automatically.
 _STATIC_DIR = pathlib.Path(__file__).resolve().parent / "static"
 
-from .. import db, payments, submissions, verticals
+from .. import payments, verticals
 from ..config import settings
-from .theme import head_tags, skip_link
 from ..pipeline import compliance, ingest, outreach
-from . import i18n
-from .auth import verify_captcha
-from .landing import CATEGORY_CSS, category_grid
-from .common import (NAV_CSS, _page, captcha_field, esc as _esc, nav_html,
-                     state_select, tabbar_html)
+from .common import _page, esc as _esc
 
 # Text fields shown on the owner edit form (label, restaurant field).
 _EDIT_FIELDS = [
@@ -213,119 +208,6 @@ def og_png(request: Request) -> Response:
                     headers={"Cache-Control": "public, max-age=86400"})
 
 
-_LANDING_HTML = """<!doctype html><html lang="__LANG__"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__PLAT__ — Find Indian America</title>
-<meta name="description" content="__OGDESC__">
-<meta property="og:title" content="__PLAT__ — Find Indian America">
-<meta property="og:description" content="__OGDESC__">
-<meta property="og:type" content="website">
-<meta property="og:url" content="__OGURL__">
-<meta property="og:image" content="__OGIMG__">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:type" content="image/png">
-<meta property="og:image:alt" content="__PLAT__ — Find Indian America">
-<meta property="og:site_name" content="__PLAT__">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="__OGIMG__">
-__THEMEHEAD__
-<link rel="canonical" href="__OGURL__">
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
-<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#c1440e">
-<script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}</script>
-<style>
-/* Tokens come from /theme.css; this page brands itself with the deeper terracotta. */
-:root{--brand:var(--brand-strong);--brand-d:var(--brand-strong-d)}
-*{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);
- background:var(--bg);line-height:1.55}
-a{color:var(--brand);text-decoration:none}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px;max-width:1080px;margin:0 auto}
-.brand{display:flex;align-items:center;gap:11px;color:var(--ink)}
-.brand .logo{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;
- background:linear-gradient(135deg,var(--warm-1),var(--warm-2));font-size:20px}
-.brand b{font-size:17px;display:block;line-height:1.1}.brand i{font-style:normal;font-size:12px;color:var(--muted)}
-.nav{display:flex;align-items:center;gap:16px;font-size:14px}
-.nav .btn{background:var(--brand-fill);color:var(--on-brand);padding:9px 16px;border-radius:10px;font-weight:600}
-.nav .btn:hover{background:var(--brand-strong-d)}
-.hero{max-width:760px;margin:0 auto;text-align:center;padding:46px 20px 8px}
-.hero h1{font-size:40px;line-height:1.1;margin:0 0 14px;letter-spacing:-.02em}
-.hero .sub{color:var(--muted);font-size:19px;margin:0 auto 28px;max-width:620px}
-.search{display:flex;align-items:center;gap:10px;max-width:600px;margin:0 auto;background:var(--panel);
- border:1px solid var(--line);border-radius:16px;padding:8px 8px 8px 16px;box-shadow:0 6px 22px rgba(0,0,0,.06);text-align:left}
-.search:hover{border-color:var(--brand)}.search .si{font-size:18px}
-.search .sp{flex:1;color:var(--faint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.search .sb{background:var(--brand-fill);color:var(--on-brand);padding:10px 16px;border-radius:11px;font-weight:600;font-size:14px;white-space:nowrap}
-.poweredby{color:var(--faint);font-size:12px;margin-top:14px}
-.section{max-width:1000px;margin:0 auto;padding:34px 20px}
-.section h2{text-align:center;font-size:13px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:0 0 18px}
-__CATCSS__
-__NAVCSS__
-.vals{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px}
-.val{text-align:center;padding:10px}.val .vi{font-size:26px}
-.val h3{margin:8px 0 4px;font-size:16px}.val p{color:var(--muted);font-size:14px;margin:0}
-footer{text-align:center;color:var(--faint);font-size:14px;padding:22px 20px 48px;border-top:1px solid var(--line);margin-top:14px}
-@media(max-width:600px){.hero h1{font-size:30px}.hero .sub{font-size:16px}.search .sp{display:none}.nav .signin{display:none}}
-</style></head><body>
-__SKIPLINK__
-__NAV__
-<main id="main">
- <section class="hero">
-  <h1>Find Indian America with __ANAME__</h1>
-  <p class="sub">__SUB__</p>
-  <a class="search" href="/chat"><span class="si">🔍</span>
-   <span class="sp">Ask anything… “vegetarian thali in Jersey City”</span>
-   <span class="sb">Ask __ANAME__ →</span></a>
-  <div class="poweredby">Free AI guide · or <a href="/browse">browse by city</a> · restaurants · temples · groceries · sweets · events &amp; more</div>
- </section>
- <section class="section">
-  <h2>Explore by category</h2>
-  __TILES__
- </section>
- <section class="section">
-  <div class="vals">
-   <div class="val"><div class="vi">💬</div><h3>Ask in plain English</h3>
-    <p>“Sweets shop for Diwali near Edison” — no menus or filters to wrestle with.</p></div>
-   <div class="val"><div class="vi">📍</div><h3>Real local listings</h3>
-    <p>Restaurants, temples, groceries, classes, events and more, across the USA.</p></div>
-   <div class="val"><div class="vi">✨</div><h3>Always free</h3>
-    <p>Open to everyone. Own a business? Claim your listing in a tap.</p></div>
-  </div>
- </section>
-</main>
-<footer>Own a business? <a href="/submit">Add your listing</a> or <a href="/portal/login">sign in</a> to manage it.
-<br><a href="/about">About</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a> · <a href="/faq">FAQ</a> · __PLAT__</footer>
-__TABBAR__
-</body></html>"""
-
-
-def home(request: Request) -> HTMLResponse:
-    """Public, shareable landing page: hero + AI search CTA + category grid."""
-    plat = html.escape(settings.platform_name)
-    aname = html.escape(settings.assistant_name)
-    desc = (f"Find Indian restaurants, sweets, temples, events, classes, salons, jewelry and more "
-            f"across the USA — with {settings.assistant_name}, your free AI guide.")
-    repl = {
-        "__PLAT__": plat, "__ANAME__": aname,
-        "__TAGLINE__": html.escape(settings.platform_tagline),
-        "__SUB__": html.escape(desc), "__TILES__": category_grid(), "__CATCSS__": CATEGORY_CSS,
-        "__NAV__": nav_html(), "__NAVCSS__": NAV_CSS, "__THEMEHEAD__": head_tags(),
-        "__SKIPLINK__": skip_link(), "__TABBAR__": tabbar_html("/explore"),
-        "__LANG__": i18n.html_lang(),
-        # Self-reference /explore (its OWN url) -- not "/" (the chatbot homepage). They're different
-        # pages with different content; pointing this page's canonical/og:url at a different page's
-        # URL is what caused Search Console's "Duplicate without user-selected canonical" (no
-        # canonical tag was present at all before) confusion between them.
-        "__OGURL__": html.escape(settings.public_web_url.rstrip("/") + "/explore"),
-        "__OGIMG__": html.escape(settings.public_web_url.rstrip("/") + "/og.png"),
-        "__OGDESC__": html.escape(desc),
-    }
-    doc = _LANDING_HTML
-    for k, v in repl.items():
-        doc = doc.replace(k, v)
-    return HTMLResponse(doc)
-
 
 # ----------------------------------------------------------- owner self-submission
 _SUB_HITS: dict[str, list[float]] = {}
@@ -395,73 +277,11 @@ async def track(request: Request) -> Response:
     return Response(status_code=204)
 
 
-def _sub_rate_ok(ip: str, limit: int = 5, window: int = 3600) -> bool:
-    now = time.time()
-    w = [t for t in _SUB_HITS.get(ip, []) if now - t < window]
-    if len(w) >= limit:
-        _SUB_HITS[ip] = w
-        return False
-    w.append(now)
-    _SUB_HITS[ip] = w
-    return True
 
+def _submit_redirect(request: Request) -> RedirectResponse:
+    """The old anonymous form is replaced by the search-first flow (claim or add, signed in)."""
+    return RedirectResponse("/add-business", status_code=301)
 
-def submit_get(request: Request) -> HTMLResponse:
-    tr = i18n.t(request)
-    pre = request.query_params.get("category")
-    opts = "".join(
-        f"<option value='{v}'{' selected' if v == pre else ''}>"
-        f"{html.escape(verticals.VERTICALS[v]['label'])}</option>"
-        for v in submissions.SUBMITTABLE)
-    body = (
-        f"<h2>{_esc(tr['add_business'])}</h2>"
-        f"<p class='muted'>{_esc(tr['add_intro'])}</p>"
-        "<form method='post' action='/submit'>"
-        f"<label>{_esc(tr['category'])}</label><select name='vertical'>{opts}</select>"
-        f"<label>{_esc(tr['business_name'])} *</label><input name='name' required>"
-        f"<label>{_esc(tr['address'])}</label><input name='address_full'>"
-        f"<label>{_esc(tr['city'])}</label><input name='city'>"
-        f"<label>{_esc(tr['state'])}</label>{state_select('state')}"
-        f"<label>{_esc(tr['phone'])}</label><input name='phone' type='tel'>"
-        f"<label>{_esc(tr['your_email'])} *</label><input name='email' type='email' required>"
-        f"<label>{_esc(tr['website'])}</label><input name='website' placeholder='https://'>"
-        f"<label>{_esc(tr['languages_spoken'])} <span style='font-weight:400;color:var(--muted)'>"
-        f"({_esc(tr['comma_separated'])})</span></label>"
-        "<input name='languages' placeholder='Telugu, Hindi, English'>"
-        f"<label>{_esc(tr['anything_else'])}</label>"
-        "<input name='note'>"
-        # honeypot — bots fill this hidden field; humans don't.
-        "<input type='text' name='company' style='position:absolute;left:-9999px' tabindex='-1' autocomplete='off'>"
-        + captcha_field() +
-        f"<button type='submit'>{_esc(tr['submit_for_review'])}</button></form>")
-    return _page(tr["add_business"], body)
-
-
-async def submit_post(request: Request) -> HTMLResponse:
-    form = await request.form()
-    if (form.get("company") or "").strip():  # honeypot tripped -> accept silently, drop
-        return _page("Thanks", "<h2 class='ok'>Thanks!</h2><p>Your submission was received.</p>")
-    ip = (request.client.host if request.client else "?") or "?"
-    if not _sub_rate_ok(ip):
-        return _page("Slow down", "<h2>Too many submissions</h2>"
-                     "<p class='muted'>Please try again later.</p>", status=429)
-    if not verify_captcha(form):
-        return _page("Could not submit", "<h2 class='err'>The captcha answer was incorrect.</h2>"
-                     "<p><a href='/submit'>‹ try again</a></p>", status=400)
-    vertical = (form.get("vertical") or "").strip()
-    payload = {k: (form.get(k) or "").strip()
-               for k in ("name", "address_full", "city", "state", "phone", "email", "website",
-                         "languages")}
-    res = submissions.submit(vertical, payload, contact_email=payload.get("email"),
-                             note=(form.get("note") or "").strip() or None)
-    if not res.get("ok"):
-        msg = {"name_required": "Please enter your business name.",
-               "bad_vertical": "Please pick a category."}.get(res.get("error"), "Could not submit.")
-        return _page("Could not submit", f"<h2 class='err'>{msg}</h2>"
-                     "<p><a href='/submit'>‹ try again</a></p>", status=400)
-    return _page("Submitted", "<h2 class='ok'>&#10003; Thanks — submitted for review!</h2>"
-                 "<p>We'll review your listing and publish it soon. "
-                 "<a href='/submit'>Add another business</a> · <a href='/chat'>explore the directory</a>.</p>")
 
 
 def _mask_email(e: str) -> str:
@@ -471,49 +291,6 @@ def _mask_email(e: str) -> str:
     local, dom = e.split("@", 1)
     return (local[0] + "…" if local else "…") + "@" + dom
 
-
-def claim_start(request: Request) -> HTMLResponse:
-    """Self-serve claim for ANY vertical: a visitor on a listing clicks 'Own this business?'. We create a
-    claim and send the verification link to the business's ON-FILE email (proving association). No on-file
-    email -> route to contact for manual verification."""
-    v = request.path_params["vertical"]
-    if v not in verticals.VERTICALS:
-        return _page("Not found", "<h2>Unknown category</h2>", status=404)
-    try:
-        rid = int(request.path_params["id"])
-    except (ValueError, TypeError):
-        return _page("Not found", "<h2>Unknown listing</h2>", status=404)
-    rec = db.query_one(f"SELECT id, name, email, is_claimed FROM {verticals._table(v)} "
-                       f"WHERE id = %s AND deleted_at IS NULL AND is_active", (rid,))
-    if not rec:
-        return _page("Not found", "<h2>Listing not found</h2>", status=404)
-    name = html.escape(rec["name"])
-    if rec.get("is_claimed"):
-        return _page("Already claimed", f"<h2>{name} is already claimed</h2>"
-                     "<p class='muted'>If this is your business and you've lost access, "
-                     "<a href='/contact'>contact us</a>.</p>")
-    on_file = (rec.get("email") or "").strip()
-    if not on_file:
-        return _page(f"Claim {rec['name']}", f"<h2>Claim {name}</h2>"
-                     "<p>We don't have a contact email on file for this business, so we verify these "
-                     "claims by hand. <a href='/contact'>Contact us</a> with proof you own it and we'll "
-                     "set you up.</p>")
-    claim = outreach.create_claim(rid, "form", on_file, vertical=v)
-    verify_url = f"{settings.public_web_url.rstrip('/')}/claim?token={claim['token']}"
-    if settings.email_enabled:
-        try:
-            outreach.send_email(on_file, f"Claim {rec['name']} on {settings.platform_name}",
-                                f"Someone asked to claim {rec['name']} on {settings.platform_name}. "
-                                f"If that's you, verify ownership here:\n\n{verify_url}\n\n"
-                                "If not, you can ignore this email.")
-        except Exception:
-            pass
-        note = (f"<p class='ok'>We've emailed a verification link to the address on file "
-                f"(<b>{html.escape(_mask_email(on_file))}</b>). Open it to finish claiming.</p>")
-    else:
-        note = (f"<p class='muted'>Dev mode (no SMTP): <a href='{html.escape(verify_url)}'>"
-                "verification link</a>.</p>")
-    return _page(f"Claim {rec['name']}", f"<h2>Claim {name}</h2>{note}")
 
 
 def claim_get(request: Request) -> HTMLResponse:
@@ -536,7 +313,8 @@ def claim_get(request: Request) -> HTMLResponse:
         "its hours, contact and details accurate.</p>"
         "<form method='post' action='/claim'>"
         f"<input type='hidden' name='token' value='{html.escape(token)}'>"
-        "<label>Email</label><input name='email' type='email' placeholder='owner@example.com'>"
+        f"<label>Email</label><input name='email' type='email' placeholder='owner@example.com' "
+        f"value='{html.escape(request.session.get('owner_email') or '')}'>"
         "<label>Phone (optional)</label><input name='phone' type='tel' placeholder='+1 555 123 4567'>"
         "<button type='submit'>Claim my listing</button></form>"
     )
@@ -546,7 +324,7 @@ def claim_get(request: Request) -> HTMLResponse:
 async def claim_post(request: Request) -> HTMLResponse:
     form = await request.form()
     token = (form.get("token") or "").strip()
-    email = (form.get("email") or "").strip() or None
+    email = (form.get("email") or "").strip() or request.session.get("owner_email") or None
     phone = (form.get("phone") or "").strip() or None
     if not (email or phone):
         return _page("Contact needed",
@@ -558,13 +336,12 @@ async def claim_post(request: Request) -> HTMLResponse:
         # Unify with the portal: sign the owner in by email and send them to the vertical-aware manage
         # page (edit + offers + reviews + analytics), instead of the restaurants-only /manage form.
         if email:
-            request.session["owner_email"] = email
-            return RedirectResponse(f"/portal/listing/{result['vertical']}/{result['record_id']}",
-                                    status_code=303)
+            request.session["owner_email"] = email.strip().lower()
+            return RedirectResponse("/account/business?claimed=1", status_code=303)
         return _page("Listing claimed",
                      "<h2 class='ok'>&#10003; Listing claimed</h2>"
                      "<p>Thank you — you now own this listing (a <b>✓ Owner-verified</b> badge shows on "
-                     "it). <a href='/portal/login'>Sign in</a> with this email to manage it.</p>")
+                     "it). <a href='/login'>Sign in</a> with this email to manage it.</p>")
 
     reasons = {
         "invalid_token": "This claim link isn't valid.",
@@ -747,7 +524,6 @@ async def stripe_webhook(request: Request) -> HTMLResponse:
 
 routes = [
     # Home (/) is the Dost chatbot (see web/chat.py); the marketing/landing page lives at /explore.
-    Route("/explore", home, methods=["GET"]),
     Route("/icon.svg", icon, methods=["GET"]),
     Route("/favicon.ico", icon, methods=["GET"]),
     Route("/og-image.svg", og_image, methods=["GET"]),
@@ -756,11 +532,9 @@ routes = [
     Route("/logo", brand_logo, methods=["GET"]),
     Route("/uploads/{path:path}", uploaded_file, methods=["GET"]),
     Route("/track", track, methods=["POST"]),
-    Route("/submit", submit_get, methods=["GET"]),
-    Route("/submit", submit_post, methods=["POST"]),
+    Route("/submit", _submit_redirect, methods=["GET"]),
     Route("/claim", claim_get, methods=["GET"]),
     Route("/claim", claim_post, methods=["POST"]),
-    Route("/claim/start/{vertical}/{id}", claim_start, methods=["GET"]),
     Route("/manage", manage_get, methods=["GET"]),
     Route("/manage", manage_post, methods=["POST"]),
     Route("/upgrade", upgrade_get, methods=["GET"]),

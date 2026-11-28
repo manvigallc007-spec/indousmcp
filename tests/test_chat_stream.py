@@ -72,6 +72,6 @@ def test_stream_reply_falls_back_without_directory_hit(monkeypatch):
 
 # --------------------------------------------------------------- client wiring intact
 def test_homepage_has_streaming_and_blocking_fallback():
-    html = _client.get("/").text
+    html = _client.get("/chat").text
     assert "/chat/stream" in html and "sendBlocking" in html    # tries streaming...
     assert "/chat/api" in html                                  # ...and keeps the proven fallback

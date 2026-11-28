@@ -57,8 +57,11 @@ def test_submission_guards_and_submittable():
 
 def test_submit_page_renders():
     from indo_usa_mcp.web import app as _app
-    r = TestClient(_app).get("/submit")
-    assert r.status_code == 200 and "Add your business" in r.text and "name='vertical'" in r.text
+    c = TestClient(_app)
+    r = c.get("/submit", follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == "/add-business"   # search-first flow
+    r = c.get("/add-business")
+    assert r.status_code == 200 and "Add your business" in r.text and "Find my business" in r.text
 
 
 def test_report_render_text():

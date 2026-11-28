@@ -31,11 +31,10 @@ def test_palette_is_defined_once_for_light_and_dark():
     css = _client.get("/theme.css").text
     # light is the base, on bare :root
     assert ":root{" in css.replace(" ", "")
-    # the warm saffron/terracotta + teal identity. --brand is #e77429 rather than the original
-    # #e8772e so it clears 3:1 on white as non-text UI; --brand-fill is the deeper terracotta
-    # that white text can sit on (see tests/test_contrast.py).
-    assert "--brand:#e77429" in css and "--accent:#0f9b8e" in css
-    assert "--brand-fill:#c1440e" in css and "--on-brand:#fff" in css
+    # the 2026 saffron + India-green identity. --brand clears 3:1 on white as non-text UI;
+    # --brand-fill is the deeper saffron that white text can sit on (see tests/test_contrast.py).
+    assert "--brand:#e07a22" in css and "--accent:#1b7f4f" in css
+    assert "--brand-fill:#b4530f" in css and "--on-brand:#fff" in css
     # dark exists in both forms: OS preference (guarded) and explicit choice
     assert '@media (prefers-color-scheme: dark)' in css
     assert ':root:not([data-theme="light"])' in css
@@ -112,10 +111,12 @@ def test_service_worker_caches_the_stylesheet():
 
 
 def test_theme_toggle_cannot_be_pushed_off_the_header():
-    """The nav strip is a flex sibling of the toggle. Without min-width:0 it refuses to shrink
-    below its content width at mid widths and shoves the toggle out of view."""
+    """The search box and the menu are flex siblings of the actions (theme toggle, sign in). Without
+    min-width:0 they refuse to shrink below their content and shove the actions out of view."""
     from indo_usa_mcp.web.common import NAV_CSS
-    rule = [r for r in NAV_CSS.split("}") if ".site-nav{" in r][0]
-    assert "min-width:0" in rule
+    for sel in (".hsearch{", ".hnav{"):
+        rule = [r for r in NAV_CSS.split("}") if sel in r][0]
+        assert "min-width:0" in rule, sel
+    assert "flex:0 0 auto" in [r for r in NAV_CSS.split("}") if ".hdr-actions{" in r][0]
     assert "flex:0 0 auto" in _client.get("/theme.css").text.split(".theme-toggle{")[1][:200]
 

@@ -8,11 +8,11 @@ from starlette.responses import HTMLResponse
 
 from ..config import settings
 from . import i18n
-from .theme import head_tags, skip_link, theme_toggle
+from .theme import head_tags, skip_link, theme_toggle  # noqa: F401  (admin shell below)
 
 # Literal (not a token): this feeds inline-SVG `fill`/`stroke` attributes in sparkline(),
 # and standalone SVG responses can't resolve a page-level custom property.
-_BRAND = "#c1440e"
+_BRAND = "#b4530f"
 
 
 def esc(value) -> str:
@@ -82,152 +82,33 @@ def captcha_field() -> str:
 
 
 # ------------------------------------------------------------------ shared site header / nav
-# Single source of truth for the top menu so every page shell (landing, chat, owner card, about,
-# /explore, error pages) shows the SAME items. (href, label). The last item is styled as a CTA.
-# (href, icon, translation key). The label is resolved per request, so the whole menu follows the
-# visitor's language instead of being English everywhere outside the chat.
-NAV_ITEMS_I18N: list[tuple[str, str, str]] = [
-    ("/", "", "nav_home"),
-    ("/today", "☀", "nav_today"),
-    ("/articles", "📰", "nav_news"),
-    ("/events", "📅", "nav_events"),
-    ("/deals", "🎟", "nav_deals"),
-    ("/browse", "", "nav_browse"),
-    ("/questions", "💬", "nav_qa"),
-    ("/insights", "📊", "nav_insights"),
-    ("/find", "🔎", "nav_search"),
-    ("/me", "♥", "nav_saved"),
-    ("/for-business", "", "nav_list_business"),
-]
+# The chrome itself lives in web/shell.py (one header, footer, tab bar and Dost button for every
+# page). These names are kept because ~20 call sites and the tests import them from here.
+from . import shell as _shell  # noqa: E402
+
+TAB_ITEMS = _shell.TABS                      # (icon, i18n key, href) -- the five mobile tabs
 
 
 def nav_items(lang_code: str | None = None) -> list[tuple[str, str]]:
-    """(href, label) for the main menu, in the request's language, plus the assistant CTA."""
-    out = [(href, (f"{icon} " if icon else "") + i18n.tr(key, lang_code=lang_code))
-           for href, icon, key in NAV_ITEMS_I18N]
-    # The assistant is named, not translated -- "Dost" IS the name.
-    out.append(("/chat", f"{i18n.tr('nav_ask', lang_code=lang_code)} {settings.assistant_name}"))
-    return out
+    """(href, label) for every destination in the header menus, in the request's language."""
+    return _shell.flat_nav(lang_code)
 
 
-# Kept for callers that only need the English list (sitemaps, tests, the chat page's own top nav).
-NAV_ITEMS: list[tuple[str, str]] = [
-    (href, (f"{icon} " if icon else "") + {
-        "nav_home": "Home", "nav_today": "Today", "nav_news": "News", "nav_events": "Events",
-        "nav_deals": "Deals", "nav_browse": "Browse", "nav_qa": "Q&A", "nav_insights": "Insights",
-        "nav_search": "Search", "nav_saved": "Saved", "nav_list_business": "List your business",
-    }[key]) for href, icon, key in NAV_ITEMS_I18N
-] + [("/chat", "Ask Dost")]
+# The English list, for sitemaps and tests.
+NAV_ITEMS: list[tuple[str, str]] = _shell.flat_nav("en")
 
 
 def nav_html(active: str = "") -> str:
-    """The shared sticky site header: logo + the full menu. Horizontally scrollable on mobile so every
-    item stays reachable (never hidden). `active` is a path (e.g. '/browse') to highlight the current
-    item. Self-contained markup; pair with NAV_CSS in the page's <style>."""
-    plat = html.escape(settings.platform_name)
-    links = ""
-    for href, label in nav_items():
-        cls = "nav-cta" if href == "/chat" else ""
-        if active and (active == href or (href != "/" and active.startswith(href))):
-            cls = (cls + " on").strip()
-        links += (f"<a href='{href}'" + (f" class='{cls}'" if cls else "")
-                  + (" aria-current='page'" if "on" in cls else "") + f">{html.escape(label)}</a>")
-    return (
-        "<header class='site-header'>"
-        f"<a class='site-brand' href='/'><img src='/logo' alt='{plat}'><span>{plat}</span></a>"
-        f"<nav class='site-nav' aria-label='Main'>{links}</nav>"
-        f"{i18n.switcher_html(active or '/')}"
-        f"{theme_toggle()}"
-        "</header>")
+    """The shared site header (logo, What+Where search, menus, sign-in, Add your business)."""
+    return _shell.header_html(active)
 
 
-# Self-contained (explicit hex, no CSS vars) so it renders identically inside every shell's own <style>.
-NAV_CSS = """
- .site-header{display:flex;align-items:center;gap:14px;background:var(--panel);
-   border-bottom:1px solid var(--line);padding:10px 18px;position:sticky;top:0;z-index:50}
- .site-brand{display:inline-flex;align-items:center;gap:9px;text-decoration:none;color:var(--ink);
-   font-weight:800;flex:0 0 auto}
- .site-brand img{height:32px;width:auto;max-width:150px;border-radius:var(--r-sm);display:block}
- .site-brand span{font-size:16px;white-space:nowrap}
- /* min-width:0 matters: without it this flex item refuses to shrink below its content width at
-    mid widths and pushes the theme toggle off the right edge of the header. */
- .site-nav{display:flex;align-items:center;gap:5px;overflow-x:auto;scrollbar-width:none;
-   -webkit-overflow-scrolling:touch;flex:1 1 auto;min-width:0}
- .site-nav::-webkit-scrollbar{display:none}
- .site-nav a{color:var(--ink-3);text-decoration:none;font-weight:600;font-size:14px;white-space:nowrap;
-   padding:7px 10px;border-radius:var(--r-sm);flex:0 0 auto}
- .site-nav a:hover{background:var(--panel-2);color:var(--brand-strong)}
- .site-nav a.on{color:var(--brand-strong)}
- .site-nav a.nav-cta{background:var(--brand-strong);color:var(--on-brand);margin-left:4px}
- .site-nav a.nav-cta:hover{background:var(--brand-strong-d);color:var(--on-brand)}
- @media(max-width:760px){.site-brand span{display:none}}
-"""
-# The language switcher lives in the header, so its styles ship with the nav's.
-NAV_CSS += i18n.LANG_CSS
-
-
-# ------------------------------------------------------------------ mobile bottom tab bar
-# The five destinations that earn a permanent slot inside the thumb arc on a phone. Everything else
-# in NAV_ITEMS is reachable from the "More" sheet, so hiding the top strip on mobile loses nothing.
-# (icon, label, href) — labels stay short enough not to ellipsise at 360px.
-# (icon, translation key, href) -- labels resolve per request like the main menu.
-TAB_ITEMS: list[tuple[str, str, str]] = [
-    ("💬", "nav_ask", "/"),
-    ("🗂️", "nav_browse", "/browse"),
-    ("☀", "nav_today", "/today"),
-    ("📅", "nav_events", "/events"),
-]
-
-# Items that already have a tab get skipped in the sheet; /chat is the same page as "/".
-_SHEET_SKIP = {href for _, _, href in TAB_ITEMS} | {"/chat"}
+NAV_CSS = _shell.CSS
 
 
 def tabbar_html(active: str = "", *, static: bool = False) -> str:
-    """The mobile bottom navigation plus its "More" sheet. Hidden above 760px by the design system,
-    so it is safe to include in every public shell.
-
-    `static` places the bar in normal flow instead of fixing it to the viewport — used on the chat
-    page, whose composer already occupies the bottom edge of a full-height flex column.
-    """
-    def on(href: str) -> bool:
-        return active == href if href == "/" else bool(active) and active.startswith(href)
-
-    tabs = "".join(
-        f"<a href='{href}'{' class=on' if on(href) else ''}"
-        + (" aria-current='page'" if on(href) else "")
-        + f"><span class='tb-ic' aria-hidden='true'>{icon}</span>"
-          f"<span class='tb-lb'>{html.escape(i18n.tr(key))}</span></a>"
-        for icon, key, href in TAB_ITEMS)
-
-    tabs += ("<a href='#' id='na-more' role='button' aria-expanded='false' aria-controls='na-sheet'"
-             " onclick='naSheet(true);return false'>"
-             "<span class='tb-ic' aria-hidden='true'>☰</span>"
-             f"<span class='tb-lb'>{html.escape(i18n.tr('nav_more'))}</span></a>")
-
-    rest = "".join(
-        f"<a href='{href}'>{html.escape(label)}</a>"
-        for href, label in nav_items() if href not in _SHEET_SKIP)
-    # the sheet is also where a phone visitor changes language, since the header strip is hidden
-    rest += f"<div style='padding:8px 10px 2px'>{i18n.switcher_html()}</div>"
-
-    cls = "tabbar is-static" if static else "tabbar"
-    return (
-        f"<nav class='{cls}' aria-label='Primary'>{tabs}</nav>"
-        "<div class='navsheet' id='na-sheet' hidden onclick='if(event.target===this)naSheet(false)'>"
-        "<div class='navsheet-panel' role='dialog' aria-modal='true' aria-label='More pages'>"
-        "<div class='navsheet-grip' aria-hidden='true'></div>"
-        f"{rest}"
-        "<button type='button' class='navsheet-close' onclick='naSheet(false)'>Close</button>"
-        "</div></div>"
-        # Idempotent so it is harmless in shells that include several nav fragments. Returns focus
-        # to the trigger on close and closes on Escape.
-        "<script>window.naSheet=window.naSheet||function(open){"
-        "var s=document.getElementById('na-sheet'),b=document.getElementById('na-more');"
-        "if(!s)return;s.hidden=!open;if(b)b.setAttribute('aria-expanded',open?'true':'false');"
-        "document.body.style.overflow=open?'hidden':'';"
-        "if(open){var f=s.querySelector('a,button');if(f)f.focus();}else if(b){b.focus();}};"
-        "document.addEventListener('keydown',function(e){if(e.key==='Escape')window.naSheet(false);});"
-        "</script>")
+    """The mobile bottom tab bar plus the ☰ sheet that holds every other destination."""
+    return _shell.tabbar_html(active, static=static)
 
 
 def share_html(path_or_url: str, title: str) -> str:
@@ -264,43 +145,9 @@ def analytics_tag() -> str:
 
 
 def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
-    """Narrow card layout for public / owner-facing pages."""
-    doc = f"""<!doctype html><html lang="{i18n.html_lang()}"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)}</title>
-{head_tags()}
-{analytics_tag()}
-<style>
- body{{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
-   margin:0 auto;min-height:100vh;color:var(--ink);line-height:1.55;
-   background:linear-gradient(180deg,var(--brand-tint) 0,var(--bg) 260px);max-width:none;padding:0}}
- .card{{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-xl);padding:30px 28px;
-   box-shadow:var(--shadow-4);border-top:4px solid var(--brand)}}
- h2{{margin:0 0 8px;font-size:24px;letter-spacing:-.01em}} h3{{margin:20px 0 8px;font-size:18px}}
- p{{margin:0 0 14px}}
- label{{display:block;font-size:13.5px;font-weight:600;color:var(--ink-3);margin-top:6px}}
- input{{width:100%;padding:12px 13px;margin:6px 0 14px;border:1.5px solid var(--line-2);
-   border-radius:var(--r-md);font-size:15px;background:var(--panel);color:var(--ink);transition:.15s}}
- input:focus{{outline:0;border-color:var(--brand);box-shadow:0 0 0 4px var(--ring)}}
- button{{background:linear-gradient(135deg,var(--brand-fill),var(--brand-strong-d));color:var(--on-brand);border:0;
-   padding:13px 22px;border-radius:var(--r-md);font-size:15px;font-weight:600;cursor:pointer;width:100%;
-   transition:.15s;box-shadow:var(--shadow-3)}}
- button:hover{{filter:brightness(1.05);transform:translateY(-1px)}}
- a{{color:var(--brand-strong);text-decoration:none}} a:hover{{text-decoration:underline}}
- table a{{font-weight:600}}
- .muted{{color:var(--muted);font-size:14px}} .ok{{color:var(--ok)}} .err{{color:var(--err)}}
- table{{width:100%;border-collapse:collapse;font-size:14px;margin:6px 0}}
- td,th{{padding:9px 6px;border-bottom:1px solid var(--line-3);text-align:left}}
- .cardwrap{{max-width:520px;margin:0 auto;padding:26px 18px}}
-{NAV_CSS}
-</style></head><body>
-{skip_link()}
-{nav_html()}
-<div class="cardwrap" id="main"><div class="card">{body}</div>
-<p class="muted" style="text-align:center;margin-top:20px"><a href="/">&#8592; Back to {html.escape(settings.platform_name)}</a></p>
-</div>
-{tabbar_html()}</body></html>"""
-    return HTMLResponse(doc, status_code=status)
+    """Narrow centred card for sign-in, forms and owner pages (the shell's 'card' width)."""
+    return _shell.page(title, f"<div class='card'>{body}</div>", status=status, width="card",
+                       noindex=True)
 
 
 # Grouped admin nav: (section label, [(item label, href), ...]).
@@ -335,6 +182,7 @@ def _nav_badges() -> dict[str, int]:
         "Q&A": "SELECT (SELECT count(*) FROM questions WHERE status='pending') "
                "+ (SELECT count(*) FROM answers WHERE status='pending')",
         "Feedback": "SELECT count(*) FROM feedback WHERE status = 'pending'",
+        "Claims": "SELECT count(*) FROM claims WHERE status = 'pending' AND method = 'proof'",
     }
     for label, sql in q.items():
         try:

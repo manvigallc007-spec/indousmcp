@@ -70,7 +70,7 @@ def leaderboard_page(request: Request) -> HTMLResponse:
             "<p class='lead'>The people making this the go-to place for Indians in the USA — adding "
             "listings, writing reviews, and answering questions.</p>"
             f"{form}{table}"
-            "<p style='margin-top:18px'><a class='cta' href='/me'>See your rank & badge →</a></p>")
+            "<p style='margin-top:18px'><a class='cta' href='/account'>See your rank & badge →</a></p>")
     return _page("Community leaderboard", "Top contributors to the Indian-American community directory.",
                  body, canonical=_base() + "/leaderboard")
 

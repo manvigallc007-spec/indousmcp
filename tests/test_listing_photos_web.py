@@ -57,7 +57,7 @@ def test_anonymous_upload_is_refused(owned):
                              files={"photo": ("a.png", _png(), "image/png")},
                              follow_redirects=False)
     assert r.status_code in (302, 303, 403)
-    assert "/portal/login" in r.headers.get("location", "") or r.status_code == 403
+    assert r.headers.get("location", "").startswith("/login") or r.status_code == 403
     assert photos.count_for_listing("restaurants", owned["id"]) == 0
 
 

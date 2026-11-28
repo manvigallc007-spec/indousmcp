@@ -121,7 +121,7 @@ def test_submit_flyer_event_rejects_duplicate(monkeypatch):
 # --------------------------------------------------------------- portal routes
 def test_portal_flyer_requires_login():
     r = _client.get("/portal/flyer", follow_redirects=False)
-    assert r.status_code == 303 and "/portal/login" in r.headers["location"]
+    assert r.status_code == 303 and r.headers["location"].startswith("/login")
 
 
 def test_portal_flyer_shows_unavailable_when_disabled(monkeypatch):
@@ -177,7 +177,7 @@ def test_portal_flyer_confirm_business_calls_submissions(monkeypatch):
         r = _client.post(f"/portal/flyer/{fid}/confirm",
                          data={"vertical": "restaurants", "name": "ZZTEST Confirm Biz"},
                          follow_redirects=False)
-        assert r.status_code == 303 and "added=1" in r.headers["location"]
+        assert r.status_code == 303 and r.headers["location"] == "/account/business?pending=1"
         assert captured["v"] == "restaurants" and captured["payload"]["name"] == "ZZTEST Confirm Biz"
         assert db.query_one("SELECT status, created_submission_id FROM flyer_uploads WHERE id=%s",
                             (fid,)) == {"status": "submitted", "created_submission_id": 42}
@@ -200,7 +200,7 @@ def test_portal_flyer_confirm_event_calls_submit_flyer_event(monkeypatch):
                          data={"vertical": "events", "name": "ZZTEST Confirm Event",
                                "start_date": "2099-03-03", "start_time": "18:00"},
                          follow_redirects=False)
-        assert r.status_code == 303 and "added=1" in r.headers["location"]
+        assert r.status_code == 303 and r.headers["location"] == "/account/business?pending=1"
         assert captured["rec"]["name"] == "ZZTEST Confirm Event"
         assert db.query_one("SELECT created_event_id FROM flyer_uploads WHERE id=%s", (fid,)
                             )["created_event_id"] == 77

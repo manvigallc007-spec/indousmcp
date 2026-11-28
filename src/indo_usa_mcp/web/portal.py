@@ -1,22 +1,21 @@
-"""Customer portal: passwordless magic-link login + owner listing management."""
+"""Owner listing management (edit, photos, announcements, reviews, messages, flyers) plus the email
+verify / password reset / magic-link endpoints. Sign-in, sign-up and the "My businesses" hub live in
+web/account.py; adding and claiming a business lives in web/addbiz.py."""
 
 from __future__ import annotations
 
-import html
 import re
-import secrets
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.routing import Route
 
-from .. import accounts, analytics, db, flyer, onboard, owner_content, payments, \
-    photos as photos_mod, reviews as reviews_mod, submissions, verticals
+from .. import analytics, flyer, owner_content, photos as photos_mod, reviews as reviews_mod, \
+    submissions, verticals
 from ..config import settings
 from ..events import pipeline as events
 from ..pipeline import outreach
-from .auth import (check_login, create_user, get_user, google_auth_url, google_exchange,
-                   make_action_token, portal_email, set_password, set_verified,
+from .auth import (get_user, make_action_token, portal_email, set_password, set_verified,
                    verify_action_token, verify_captcha, verify_magic_token)
 from .common import _page, captcha_field, esc, sparkline, state_select, trend_badge
 
@@ -43,153 +42,16 @@ def _send_or_show(email: str, purpose: str, subject: str, intro: str) -> str:
     return f"<p class='muted'>Dev mode (no SMTP): <a href='{esc(link)}'>{esc(subject)} link</a></p>"
 
 
-def _owned(email: str) -> list[dict]:
-    """All listings owned by this email: any vertical they CLAIMED (via the claim flow) + any listing
-    whose contact email matches (self-added)."""
-    owned: dict[tuple, dict] = {}
-    cols = "id, name, city, state, is_featured, featured_until, is_active"
-    for c in db.query("SELECT vertical, record_id FROM claims "
-                      "WHERE lower(owner_email) = lower(%s) AND status = 'claimed'", (email,)):
-        v = c["vertical"]
-        if v not in verticals.VERTICALS:
-            continue
-        r = db.query_one(f"SELECT {cols} FROM {verticals._table(v)} "
-                         f"WHERE id = %s AND deleted_at IS NULL", (c["record_id"],))
-        if r:
-            owned[(v, r["id"])] = {"vertical": v, **r}
-    for v, cfg in verticals.VERTICALS.items():
-        for r in db.query(f"SELECT {cols} FROM {cfg['table']} "
-                          f"WHERE lower(email) = lower(%s) AND deleted_at IS NULL", (email,)):
-            owned[(v, r["id"])] = {"vertical": v, **r}
-    return list(owned.values())
-
-
-_GBTN = ("<a href='/portal/google' style='display:block;text-align:center;background:var(--panel);"
-         "border:1px solid #dadce0;border-radius:8px;padding:11px;font-weight:600;color:#3c4043;"
-         "text-decoration:none;margin-bottom:12px'>Sign in with Google</a>"
-         "<p class='muted' style='text-align:center;margin:4px 0 12px'>— or —</p>")
-
-_TILE = ("display:inline-block;border:1px solid #e6e6e6;border-radius:12px;padding:12px 16px;"
-         "text-decoration:none;color:var(--ink);font-weight:600;background:var(--panel)")
-
-
-def _engage_html() -> str:
-    """Invite owners/visitors to ask, add, or request data (encourages engagement)."""
-    a = esc(settings.assistant_name)
-    return (
-        "<div style='border-top:1px solid var(--line);margin-top:22px;padding-top:18px'>"
-        "<h3 style='margin:0 0 4px'>Get the most out of " + esc(settings.platform_name) + "</h3>"
-        "<p class='muted' style='margin:0 0 12px'>Can't find what you need? Ask " + a + ", add it "
-        "yourself, or tell us what you'd like to see — we'll work on adding it.</p>"
-        "<div style='display:flex;flex-wrap:wrap;gap:10px'>"
-        f"<a style='{_TILE}' href='/'>💬 Ask {a} a question</a>"
-        f"<a style='{_TILE}' href='/submit'>➕ Add a business</a>"
-        f"<a style='{_TILE}' href='/contact'>📨 Request data or suggest a category</a></div></div>")
-
-
-def login_get(request: Request) -> HTMLResponse:
-    google = _GBTN if settings.google_oauth_enabled else ""
-    return _page("Sign in",
-                 "<h2>Sign in</h2>"
-                 "<p class='muted'>Sign in to add and manage your business listing.</p>"
-                 + google +
-                 "<form method='post' action='/portal/login'>"
-                 "<label>Email</label><input name='email' type='email' autofocus required>"
-                 "<label>Password</label><input name='password' type='password' required>"
-                 "<button type='submit'>Sign in</button></form>"
-                 "<p class='muted' style='margin-top:12px'>New here? "
-                 "<a href='/portal/register'>Create an account</a> · "
-                 "<a href='/portal/forgot'>Forgot password?</a></p>")
-
-
-async def login_post(request: Request) -> HTMLResponse:
-    form = await request.form()
-    email = (form.get("email") or "").strip().lower()
-    u = check_login(email, form.get("password") or "")
-    if not u:
-        return _page("Sign-in failed", "<h2 class='err'>Email or password is incorrect</h2>"
-                     "<p><a href='/portal/login'>Try again</a> · "
-                     "<a href='/portal/forgot'>Forgot password?</a></p>", status=401)
-    if not u.get("email_verified"):
-        note = _send_or_show(email, "verify", "Verify your email",
-                             "Please verify your email to finish signing in:")
-        return _page("Verify your email", "<h2>Please verify your email first</h2>"
-                     f"<p>We've sent a verification link to <b>{esc(email)}</b>. Click it, then sign "
-                     "in.</p>" + note)
-    request.session["owner_email"] = email
-    return RedirectResponse("/portal", status_code=303)
-
-
-def register_get(request: Request) -> HTMLResponse:
-    if portal_email(request):
-        return RedirectResponse("/portal", status_code=303)
-    google = _GBTN if settings.google_oauth_enabled else ""
-    return _page("Register your business",
-                 "<h2>Register your business</h2>"
-                 "<p class='muted'>Create a free account to add and manage your business — found by "
-                 "people and AI across the USA.</p>"
-                 + google +
-                 "<form method='post' action='/portal/register'>"
-                 f"<input type='hidden' name='ref' value='{esc(request.query_params.get('ref') or '')}'>"
-                 "<label>Email</label><input name='email' type='email' required autofocus>"
-                 "<label>Password (min 8 characters)</label>"
-                 "<input name='password' type='password' minlength='8' required>"
-                 "<label>Confirm password</label>"
-                 "<input name='password2' type='password' minlength='8' required>"
-                 + captcha_field() +
-                 "<label style='font-weight:400;display:flex;gap:8px;align-items:flex-start;margin:6px 0 14px'>"
-                 "<input type='checkbox' name='accept' value='1' required style='width:auto;margin-top:4px'>"
-                 "<span>I agree to the <a href='/terms' target='_blank'>Terms</a> &amp; "
-                 "<a href='/privacy' target='_blank'>Privacy Policy</a>.</span></label>"
-                 "<button type='submit'>Create account</button></form>"
-                 "<p class='muted' style='margin-top:12px'>Already have an account? "
-                 "<a href='/portal/login'>Sign in</a></p>")
-
-
-async def register_post(request: Request) -> HTMLResponse:
-    form = await request.form()
-    email = (form.get("email") or "").strip().lower()
-    pw, pw2 = form.get("password") or "", form.get("password2") or ""
-    err = None
-    if not _valid_email(email):
-        err = "Please enter a valid email address."
-    elif len(pw) < 8:
-        err = "Password must be at least 8 characters."
-    elif pw != pw2:
-        err = "The passwords don't match."
-    elif not form.get("accept"):
-        err = "Please accept the Terms and Privacy Policy to continue."
-    elif not verify_captcha(form):
-        err = "The captcha answer was incorrect — please try again."
-    if err:
-        return _page("Registration", "<h2 class='err'>Couldn't create your account</h2>"
-                     f"<p>{esc(err)}</p><p><a href='/portal/register'>&#8592; Back to registration</a></p>",
-                     status=400)
-    if not create_user(email, pw).get("ok"):
-        return _page("Account exists", "<h2>You already have an account</h2>"
-                     f"<p>{esc(email)} is already registered. <a href='/portal/login'>Sign in</a> or "
-                     "<a href='/portal/forgot'>reset your password</a>.</p>")
-    if (form.get("ref") or "").strip():                    # attribute the referral (first-touch, never self)
-        try:
-            accounts.attribute_referral(email, form.get("ref"))
-        except Exception:
-            pass
-    note = _send_or_show(email, "verify", "Verify your email",
-                         f"Welcome to {settings.platform_name}! Confirm your email to activate your account:")
-    return _page("Check your email", "<h2 class='ok'>Almost there — check your email</h2>"
-                 f"<p>We sent a verification link to <b>{esc(email)}</b>. Click it to activate your "
-                 "account, then sign in.</p>" + note)
-
 
 def verify_email(request: Request) -> HTMLResponse:
     email = verify_action_token(request.query_params.get("t", ""), "verify")
     if not email:
         return _page("Link expired", "<h2 class='err'>Invalid or expired verification link</h2>"
-                     "<p><a href='/portal/login'>Sign in</a> to get a new one, or "
-                     "<a href='/portal/register'>register</a>.</p>", status=401)
+                     "<p><a href='/login'>Sign in</a> to get a new one, or "
+                     "<a href='/signup'>create an account</a>.</p>", status=401)
     set_verified(email)
     request.session["owner_email"] = email                 # using the emailed link proves ownership
-    return RedirectResponse("/portal", status_code=303)
+    return RedirectResponse("/account/business", status_code=303)
 
 
 def forgot_get(request: Request) -> HTMLResponse:
@@ -248,7 +110,7 @@ async def reset_post(request: Request) -> HTMLResponse:
     set_verified(email)
     request.session["owner_email"] = email
     return _page("Password updated", "<h2 class='ok'>&#10003; Password updated</h2>"
-                 "<p>You're signed in. <a href='/portal'>Go to your dashboard &#8594;</a></p>")
+                 "<p>You're signed in. <a href='/account/business'>Go to your dashboard &#8594;</a></p>")
 
 
 def auth(request: Request) -> HTMLResponse:
@@ -257,97 +119,8 @@ def auth(request: Request) -> HTMLResponse:
         return _page("Link expired", "<h2 class='err'>Invalid or expired link</h2>"
                      "<p><a href='/portal/login'>Request a new one</a></p>", status=401)
     request.session["owner_email"] = email
-    return RedirectResponse("/portal", status_code=303)
+    return RedirectResponse("/account/business", status_code=303)
 
-
-def google_login(request: Request) -> HTMLResponse:
-    if not settings.google_oauth_enabled:
-        return RedirectResponse("/portal/login", status_code=303)
-    state = secrets.token_urlsafe(24)
-    request.session["oauth_state"] = state           # CSRF: verified on callback
-    return RedirectResponse(google_auth_url(state), status_code=303)
-
-
-def google_callback(request: Request) -> HTMLResponse:
-    qs = request.query_params
-    saved = request.session.pop("oauth_state", None)
-    if not settings.google_oauth_enabled or qs.get("error"):
-        return RedirectResponse("/portal/login", status_code=303)
-    if not qs.get("state") or qs.get("state") != saved:
-        return _page("Sign-in error", "<h2 class='err'>Couldn't verify the sign-in</h2>"
-                     "<p><a href='/portal/login'>Try again</a></p>", status=400)
-    email = google_exchange(qs.get("code") or "")
-    if not email:
-        return _page("Sign-in error", "<h2 class='err'>Google sign-in failed</h2>"
-                     "<p><a href='/portal/login'>Try again</a></p>", status=401)
-    request.session["owner_email"] = email
-    return RedirectResponse("/portal", status_code=303)
-
-
-_ADD_BTN = ("<a href='/portal/add' style='display:inline-block;background:var(--brand-fill);color:var(--on-brand);"
-            "border-radius:9px;padding:11px 20px;font-weight:600;text-decoration:none'>"
-            "➕ Add your business</a>")
-
-
-def _subs_html(email: str) -> str:
-    """An owner's still-pending submissions, with a delete button each."""
-    subs = [s for s in submissions.list_for_owner(email) if s.get("status") == "pending"]
-    if not subs:
-        return ""
-    rows = ""
-    for s in subs:
-        p = s.get("payload") or {}
-        loc = ", ".join(x for x in (p.get("city"), p.get("state")) if x)
-        rows += (f"<tr><td>{esc(p.get('name'))}</td><td class='muted'>{esc(s['vertical'])}</td>"
-                 f"<td class='muted'>{esc(loc)}</td><td><span class='muted'>pending review</span></td>"
-                 f"<td><form method='post' action='/portal/submission/{s['id']}/delete' "
-                 "style='display:inline' onsubmit=\"return confirm('Delete this submission?')\">"
-                 "<button type='submit' style='width:auto;background:#b91c1c;padding:7px 13px;"
-                 "font-size:13px'>Delete</button></form></td></tr>")
-    return ("<h3 style='margin-top:26px'>Pending submissions</h3>"
-            "<p class='muted'>Awaiting review before they go live — you can delete one you no longer "
-            f"want.</p><table style='width:100%'>{rows}</table>")
-
-
-def dashboard(request: Request) -> HTMLResponse:
-    email = portal_email(request)
-    if not email:
-        return RedirectResponse("/portal/login", status_code=303)
-    banner = ("<div class='ok' style='background:var(--ok-tint);border-radius:10px;padding:11px 14px;"
-              "margin-bottom:14px'>✓ Submitted for review — it'll go live once approved.</div>"
-              if request.query_params.get("added") else "")
-    subs = _subs_html(email)
-    listings = _owned(email)
-    if not listings:
-        return _page("Add your business", banner + f"<h2>Welcome, {esc(email)}! 🙏</h2>"
-                     "<p class='muted'>You're signed in. Add your business and it'll appear here once "
-                     "approved — we'll auto-fill the details for you to verify.</p>"
-                     f"<p>{_ADD_BTN}</p>" + subs +
-                     "<p class='muted' style='margin-top:14px'>Already listed? Claim it from its page "
-                     "to link it to your account. · <a href='/portal/logout'>Sign out</a></p>"
-                     + _engage_html())
-    rows = ""
-    for x in listings:
-        status = ("<span class='ok'>★ featured</span>" if x["is_featured"]
-                  else ("active" if x["is_active"] else "<span class='err'>inactive</span>"))
-        upgrade = ""
-        if not x["is_featured"] and settings.featured_for_sale:   # any vertical, not just restaurants
-            upgrade = f" · <a href='/upgrade?id={x['id']}&vertical={x['vertical']}'>Get featured</a>"
-        reach = analytics.reach_for(x["vertical"], x["id"], days=30)
-        tr_ = analytics.listing_trend(x["vertical"], x["id"], 30)
-        badge = trend_badge(tr_["delta_pct"]) if tr_["views"] or tr_["prev_views"] else ""
-        rows += (f"<tr><td><a href='/portal/listing/{x['vertical']}/{x['id']}'>{esc(x['name'])}</a></td>"
-                 f"<td class='muted'>{x['vertical']}</td>"
-                 f"<td>{esc(x['city'])}, {esc(x['state'])}</td>"
-                 f"<td>{reach} <span class='muted'>shown</span> · {tr_['views']} "
-                 f"<span class='muted'>views (30d)</span> {badge}</td>"
-                 f"<td>{status}{upgrade}</td></tr>")
-    body = (banner + f"<h2>Your listings</h2><p class='muted'>{esc(email)} · "
-            f"<a href='/portal/logout'>sign out</a></p>"
-            "<p class='muted'>“Shown” = times an AI assistant or visitor surfaced your listing.</p>"
-            f"<table style='width:100%'>{rows}</table>"
-            f"<p style='margin-top:14px'>{_ADD_BTN}</p>" + subs + _engage_html())
-    return _page("Your listings", body)
 
 
 def _edit_form(vertical: str, rec: dict) -> str:
@@ -367,11 +140,19 @@ def _edit_form(vertical: str, rec: dict) -> str:
             f"<button>Save changes</button></form>")
 
 
+def _owned(email: str) -> list[dict]:
+    """All listings owned by this email (claimed through any method, or self-added). Kept as a name
+    for callers/tests; the logic lives in ownership.owned_by."""
+    from .. import ownership
+    return ownership.owned_by(email)
+
+
 def _require_owner(request: Request, vertical: str, rec_id: int):
     email = portal_email(request)
     if not email:
-        return None, RedirectResponse("/portal/login", status_code=303)
-    if any(o["vertical"] == vertical and o["id"] == rec_id for o in _owned(email)):
+        return None, RedirectResponse("/login?next=/account/business", status_code=303)
+    from .. import ownership
+    if ownership.owns(email, vertical, rec_id):
         return verticals.get_record(vertical, rec_id), None
     return None, _page("Not allowed", "<h2 class='err'>That listing isn't yours</h2>", status=403)
 
@@ -384,7 +165,7 @@ def edit_get(request: Request) -> HTMLResponse:
     body = (f"<h2>Edit {esc(rec['name'])}</h2>"
             "<p class='muted'>Changes go live immediately. "
             f"<a href='/portal/listing/{vertical}/{rec_id}'>Offers &amp; reviews</a> · "
-            "<a href='/portal'>‹ back to your listings</a></p>" + _edit_form(vertical, rec))
+            "<a href='/account/business'>‹ My businesses</a></p>" + _edit_form(vertical, rec))
     return _page(f"Edit {rec['name']}", body)
 
 
@@ -406,15 +187,43 @@ def listing_manage(request: Request) -> HTMLResponse:
         + f"<form method='post' action='/portal/listing/{vertical}/{rec_id}/offer/{p['id']}/delete' "
         "style='display:inline'><button class='linkbtn'>Remove</button></form></div>"
         for p in posts) or "<p class='muted'>No active offers.</p>"
-    offers = (f"<h3>Offers &amp; announcements</h3>{plist}"
-              f"<form method='post' action='/portal/listing/{vertical}/{rec_id}/offer'>"
-              "<select name='kind'><option value='offer'>Offer / promo</option>"
-              "<option value='announcement'>Announcement</option></select>"
-              "<label>Title</label><input name='title' required maxlength='120' "
-              "placeholder='e.g. 20% off thalis this weekend'>"
-              "<label>Details (optional)</label><input name='body' maxlength='600'>"
-              "<label>Expires (optional)</label><input name='expires_at' type='date'>"
-              "<button type='submit'>Post</button></form>")
+    from .. import deals
+    coupons = deals.for_listing(vertical, rec_id)
+    clist = "".join(
+        f"<div class='lc'>🎟 <b>{esc(c['title'])}</b> <span class='muted'>· {esc(deals.price_label(c))}"
+        + (f" · {esc(deals.ends_label(c))}" if c.get("expires_at") else "") + "</span> "
+        f"<a href='{esc(c['url'])}' target='_blank' rel='noopener'>View on DealsBanana →</a></div>" for c in coupons)
+    offers = (
+        "<h3 id='deals'>Deals &amp; coupons</h3>"
+        + (clist or "<p class='muted'>No live coupons for this business yet.</p>")
+        + "<div style='background:var(--brand-tint);border:1px solid var(--brand-tint-2);border-radius:12px;padding:14px 16px;margin:10px 0'>"
+        "<b>Post a deal on DealsBanana</b> <span class='muted'>— coupons for Indian businesses are created and claimed on "
+        "DealsBanana and shown here, on the homepage, in search and in chat automatically.</span>"
+        f"<div style='margin-top:8px'><a class='btn btn-primary' href='{esc(deals.outbound_url(deals.SOURCE_URL, campaign='owner'))}' "
+        "target='_blank' rel='noopener'>Create a coupon on DealsBanana →</a></div></div>"
+        f"<h3>Announcements</h3>{plist}"
+        f"<form method='post' action='/portal/listing/{vertical}/{rec_id}/offer'>"
+        "<input type='hidden' name='kind' value='announcement'>"
+        "<label>Title</label><input name='title' required maxlength='120' placeholder='e.g. New weekend brunch menu'>"
+        "<label>Details (optional)</label><input name='body' maxlength='600'>"
+        "<label>Show until (optional)</label><input name='expires_at' type='date'>"
+        "<button type='submit'>Post announcement</button></form>")
+
+    # --- customer messages / leads
+    from .. import ownership as _own
+    _msgs = _own.messages_for(vertical, rec_id)
+    _unread = sum(1 for m in _msgs if m["status"] == "new")
+    _own.mark_read(vertical, rec_id)
+    _mrows = "".join(
+        f"<div class='lc'{' style=border-left-color:var(--accent)' if m['status'] == 'new' else ''}>"
+        f"<b>{esc(m.get('sender_name') or 'A visitor')}</b> <span class='muted'>· {esc(str(m['created_at'])[:16])}"
+        + (" · <span class='ok'>new</span>" if m["status"] == "new" else "") + "</span>"
+        f"<p style='margin:4px 0'>{esc(m['body'])}</p>"
+        f"<div class='muted' style='font-size:13px'>Reply to <a href='mailto:{esc(m['sender_email'])}'>{esc(m['sender_email'])}</a>"
+        + (f" · <a href='tel:{esc(m['sender_phone'])}'>{esc(m['sender_phone'])}</a>" if m.get("sender_phone") else "") + "</div></div>"
+        for m in _msgs) or "<p class='muted'>No messages yet. Visitors can write to you from your public page.</p>"
+    messages_html = (f"<h3 id='messages' style='margin-top:22px'>Customer messages"
+                     + (f" <span class='pill pill-ok'>{_unread} new</span>" if _unread else "") + f"</h3>{_mrows}")
 
     # --- photos: the one contribution an owner can make that visibly improves their own listing
     _pmsg = {
@@ -459,7 +268,7 @@ def listing_manage(request: Request) -> HTMLResponse:
         if _room > 0 else
         f"<p class='muted'>You've reached the limit of {photos_mod.MAX_PER_LISTING} photos. "
         "Remove one to add another.</p>")
-    photos_html = (f"<h3 style='margin-top:22px'>Photos</h3>{_pmsg}"
+    photos_html = (f"<h3 id='photos' style='margin-top:22px'>Photos</h3>{_pmsg}"
                    + (f"<div class='pgrid'>{_shots}</div>" if _shots else
                       "<p class='muted'>No photos yet — a real photo makes a listing far more "
                       "convincing.</p>")
@@ -528,8 +337,8 @@ def listing_manage(request: Request) -> HTMLResponse:
     body = (f"<h2>{esc(rec['name'])}</h2>"
             f"<p class='muted'><a href='/portal/edit/{vertical}/{rec_id}'>Edit details</a> · "
             f"<a href='/listing/{vertical}/{rec_id}' target='_blank'>View public page</a> · "
-            "<a href='/portal'>‹ your listings</a></p>"
-            + metrics + photos_html + offers + reviews_html)
+            "<a href='/account/business'>‹ My businesses</a></p>"
+            + metrics + messages_html + photos_html + offers + reviews_html)
     return _page(f"Manage {rec['name']}", body)
 
 
@@ -539,7 +348,7 @@ async def offer_create(request: Request) -> HTMLResponse:
     if resp:
         return resp
     form = await request.form()
-    owner_content.create_post(vertical, rec_id, portal_email(request), kind=(form.get("kind") or "offer"),
+    owner_content.create_post(vertical, rec_id, portal_email(request), kind="announcement",
                               title=(form.get("title") or ""), body=(form.get("body") or ""),
                               expires_at=(form.get("expires_at") or None))
     return RedirectResponse(f"/portal/listing/{vertical}/{rec_id}", status_code=303)
@@ -632,142 +441,10 @@ async def edit_post(request: Request) -> HTMLResponse:
     n = result.get("updated", 0)
     return _page("Saved", f"<h2 class='ok'>&#10003; Saved {n} change(s)</h2>"
                  f"<p><a href='/portal/edit/{vertical}/{rec_id}'>Keep editing</a> · "
-                 f"<a href='/portal'>your listings</a></p>")
+                 f"<a href='/account/business'>My businesses</a></p>")
 
 
 # ------------------------------------------------------------------ guided "add a business" onboarding
-def add_get(request: Request) -> HTMLResponse:
-    if not portal_email(request):
-        return RedirectResponse("/portal/login", status_code=303)
-    opts = "".join(f"<option value='{v}'>{esc(verticals.VERTICALS[v]['label'])}</option>"
-                   for v in submissions.SUBMITTABLE)
-    return _page("Add your business",
-                 "<h2>Add your business</h2>"
-                 "<p class='muted'>Just tell us the name and where it is — we'll fill in the rest "
-                 "from public sources for you to check, then submit.</p>"
-                 "<form method='post' action='/portal/add'>"
-                 f"<label>Category</label><select name='vertical'>{opts}</select>"
-                 "<label>Business name</label><input name='name' required autofocus>"
-                 "<label>Website <span style='font-weight:400;color:var(--muted)'>(optional — we'll auto-fill "
-                 "the details for you)</span></label><input name='website' placeholder='https://'>"
-                 f"<label>State</label>{state_select('state', required=True)}"
-                 "<label>City</label><input name='city' required placeholder='e.g. Plano'>"
-                 "<button type='submit'>Find my business →</button></form>"
-                 "<p class='muted' style='margin-top:12px'><a href='/portal'>‹ back to your listings</a></p>")
-
-
-def _fld(label: str, key: str, cand: dict, ph: str = "") -> str:
-    return (f"<label>{esc(label)}</label>"
-            f"<input name='{key}' value='{esc(cand.get(key) or '')}' placeholder='{esc(ph)}'>")
-
-
-async def add_post(request: Request) -> HTMLResponse:
-    """Step 2: look the business up from public sources and show a prefilled form to verify."""
-    if not portal_email(request):
-        return RedirectResponse("/portal/login", status_code=303)
-    form = await request.form()
-    vertical = (form.get("vertical") or "").strip()
-    name = (form.get("name") or "").strip()
-    state = (form.get("state") or "").strip()
-    city = (form.get("city") or "").strip()
-    if vertical not in submissions.SUBMITTABLE or not name:
-        return _page("Add your business", "<h2 class='err'>Please enter a business name and category</h2>"
-                     "<p><a href='/portal/add'>‹ back</a></p>", status=400)
-    website = (form.get("website") or "").strip()
-    cand = onboard.lookup(name, city, state, vertical, website=website or None)
-    cand = onboard.ai_fill(vertical, cand)                 # LLM-fill the category fields it can
-    cfg = verticals.VERTICALS[vertical]
-    photo = (f"<img src='{esc(cand['photo_url'])}' alt='' onerror='this.remove()' style='width:100%;"
-             f"max-height:220px;object-fit:cover;border-radius:12px;margin:6px 0'>"
-             if cand.get("photo_url") else "")
-    # Vertical-specific category fields (cuisine_type, *_type, ...) — everything in edit_fields not
-    # already covered by the fixed inputs below. This is what makes AI-filled category data reach the
-    # submission instead of being silently dropped.
-    _fixed = {"phone", "email", "website", "address_full", "city", "state"}
-    extra = "".join(_fld(f.replace("_", " ").title(), f, cand)
-                    for f in cfg["edit_fields"] if f not in _fixed)
-    if cfg.get("has_dietary"):
-        extra += (f"<label>Dietary (comma-separated)</label><input name='dietary_csv' "
-                  f"value='{esc(','.join(cand.get('dietary_tags') or []))}' "
-                  f"placeholder='vegetarian, vegan, halal'>")
-    from .. import describe
-    desc_preview = esc(describe.describe(vertical, {**cand, "vertical": vertical}))
-    plan_html = _plan_picker()
-    body = (f"<h2>Verify {esc(name)}</h2>"
-            "<p class='muted'>We pre-filled what we found. Check it, fix anything, then submit — your "
-            "listing is reviewed before it goes live.</p>" + photo
-            + "<form method='post' action='/portal/add/confirm'>"
-            f"<input type='hidden' name='vertical' value='{esc(vertical)}'>"
-            f"<input type='hidden' name='photo_url' value='{esc(cand.get('photo_url') or '')}'>"
-            + _fld("Business name", "name", cand)
-            + _fld("Address", "address_full", cand)
-            + _fld("City", "city", cand)
-            + f"<label>State</label>{state_select('state', cand.get('state') or state)}"
-            + _fld("Phone", "phone", cand) + _fld("Email", "email", cand)
-            + _fld("Website", "website", cand)
-            + _fld("Opening hours", "hours", cand, "e.g. Mon-Sun 11am-9pm")
-            + _fld("Languages spoken", "languages", cand, "Telugu, Hindi, English")
-            + extra
-            + (f"<p class='muted' style='margin-top:8px'>Preview: {desc_preview}</p>" if desc_preview else "")
-            + plan_html
-            + "<button type='submit'>Submit for review</button></form>"
-            "<p class='muted' style='margin-top:12px'><a href='/portal/add'>‹ start over</a></p>")
-    return _page(f"Verify {name}", body)
-
-
-def _plan_picker() -> str:
-    """Free vs paid featured-duration radios — only shown when the operator has enabled Stripe sales."""
-    if not settings.featured_for_sale:
-        return ""
-    from .. import payments
-    rows = ("<label style='display:block;margin:4px 0'><input type='radio' name='plan' value='free' "
-            "checked> Free listing</label>")
-    for o in payments.duration_options():
-        rows += (f"<label style='display:block;margin:4px 0'><input type='radio' name='plan' "
-                 f"value='{o['days']}'> ⭐ Featured — {esc(o['label'])}</label>")
-    return ("<fieldset style='border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:14px 0'>"
-            "<legend style='font-size:13px;color:var(--muted)'>Visibility (optional)</legend>"
-            f"{rows}<p class='muted' style='font-size:12px;margin:6px 0 0'>Featured listings rank higher "
-            "in browse &amp; search. Reviewed before going live, same as free.</p></fieldset>")
-
-
-async def add_confirm(request: Request) -> HTMLResponse:
-    email = portal_email(request)
-    if not email:
-        return RedirectResponse("/portal/login", status_code=303)
-    form = await request.form()
-    vertical = (form.get("vertical") or "").strip()
-    payload = {k: (form.get(k) or "").strip() for k in
-               ("name", "address_full", "city", "state", "phone", "email", "website", "languages")}
-    # Vertical-specific category fields (cuisine_type, *_type, ...) — collect what the review form showed.
-    cfg = verticals.VERTICALS.get(vertical, {})
-    _fixed = {"phone", "email", "website", "address_full", "city", "state"}
-    for f in cfg.get("edit_fields", []):
-        if f not in _fixed and form.get(f) is not None:
-            payload[f] = (form.get(f) or "").strip()
-    if cfg.get("has_dietary") and form.get("dietary_csv") is not None:
-        payload["dietary_tags"] = [t.strip() for t in (form.get("dietary_csv") or "").split(",") if t.strip()]
-    if (form.get("photo_url") or "").strip():
-        payload["photo_url"] = form.get("photo_url").strip()
-    if (form.get("hours") or "").strip():
-        payload["hours_json"] = {"raw": form.get("hours").strip()}
-    # ALWAYS submit first, identically for free and paid — so the approval decision can't be
-    # influenced by payment (payment only takes effect at approval, in submissions.approve).
-    res = submissions.submit(vertical, payload, contact_email=email, note="owner onboarding")
-    if not res.get("ok"):
-        return _page("Couldn't submit", "<h2 class='err'>Please add a business name and category</h2>"
-                     "<p><a href='/portal/add'>‹ back</a></p>", status=400)
-    plan = (form.get("plan") or "free").strip()
-    if plan != "free" and settings.featured_for_sale:
-        try:
-            from .. import payments
-            sess = payments.create_submission_premium_session(res["id"], days=int(plan))
-            if sess.get("ok") and sess.get("url"):
-                return RedirectResponse(sess["url"], status_code=303)
-        except Exception:
-            pass                                           # Stripe hiccup -> don't lose the free submission
-    return RedirectResponse("/portal?added=1", status_code=303)
-
 
 async def submission_delete(request: Request) -> RedirectResponse:
     email = portal_email(request)
@@ -776,7 +453,7 @@ async def submission_delete(request: Request) -> RedirectResponse:
             submissions.delete_for_owner(int(request.path_params["id"]), email)
         except (ValueError, TypeError):
             pass
-    return RedirectResponse("/portal", status_code=303)
+    return RedirectResponse("/account/business", status_code=303)
 
 
 # ----------------------------------------------------------------- flyer upload
@@ -787,7 +464,7 @@ _FLYER_VERTICAL_OPTS = [(k, v["label"]) for k, v in verticals.VERTICALS.items() 
 def flyer_get(request: Request) -> HTMLResponse:
     email = portal_email(request)
     if not email:
-        return RedirectResponse("/portal/login", status_code=303)
+        return RedirectResponse("/login?next=/account/business", status_code=303)
     if not settings.flyer_uploads_enabled:
         return _page("Upload a flyer",
                      "<h2>Flyer upload isn't available yet</h2>"
@@ -813,7 +490,7 @@ def flyer_get(request: Request) -> HTMLResponse:
 async def flyer_post(request: Request) -> HTMLResponse:
     email = portal_email(request)
     if not email:
-        return RedirectResponse("/portal/login", status_code=303)
+        return RedirectResponse("/login?next=/account/business", status_code=303)
     if not settings.flyer_uploads_enabled:
         return _page("Unavailable", "<h2>Flyer upload isn't available yet</h2>", status=503)
     form = await request.form()
@@ -840,7 +517,7 @@ def _flyer_field(label: str, name: str, value: str, ph: str = "", input_type: st
 def flyer_review_get(request: Request) -> HTMLResponse:
     email = portal_email(request)
     if not email:
-        return RedirectResponse("/portal/login", status_code=303)
+        return RedirectResponse("/login?next=/account/business", status_code=303)
     upload = flyer.get_upload(int(request.path_params["id"]), email)
     if upload is None:
         return _page("Not found", "<h2>Flyer not found</h2>", status=404)
@@ -881,7 +558,7 @@ def flyer_review_get(request: Request) -> HTMLResponse:
 async def flyer_confirm_post(request: Request) -> HTMLResponse:
     email = portal_email(request)
     if not email:
-        return RedirectResponse("/portal/login", status_code=303)
+        return RedirectResponse("/login?next=/account/business", status_code=303)
     upload_id = int(request.path_params["id"])
     upload = flyer.get_upload(upload_id, email)
     if upload is None:
@@ -939,31 +616,26 @@ async def flyer_confirm_post(request: Request) -> HTMLResponse:
                          "category and name</h2>"
                          f"<p><a href='/portal/flyer/{upload_id}/review'>‹ back</a></p>", status=400)
         flyer.mark_submitted(upload_id, submission_id=res["id"])
-    return RedirectResponse("/portal/flyer?added=1", status_code=303)
+    return RedirectResponse("/account/business?pending=1", status_code=303)
+
+
+def _add_redirect(request: Request) -> RedirectResponse:
+    return RedirectResponse("/add-business", status_code=301)
 
 
 def logout(request: Request) -> RedirectResponse:
     request.session.pop("owner_email", None)
-    return RedirectResponse("/portal/login", status_code=303)
+    return RedirectResponse("/login?next=/account/business", status_code=303)
 
 
 routes = [
-    Route("/portal/login", login_get, methods=["GET"]),
-    Route("/portal/login", login_post, methods=["POST"]),
-    Route("/portal/register", register_get, methods=["GET"]),
-    Route("/portal/register", register_post, methods=["POST"]),
+    Route("/portal/add", _add_redirect, methods=["GET"]),
     Route("/portal/verify", verify_email, methods=["GET"]),
     Route("/portal/forgot", forgot_get, methods=["GET"]),
     Route("/portal/forgot", forgot_post, methods=["POST"]),
     Route("/portal/reset", reset_get, methods=["GET"]),
     Route("/portal/reset", reset_post, methods=["POST"]),
     Route("/portal/auth", auth, methods=["GET"]),
-    Route("/portal/google", google_login, methods=["GET"]),
-    Route("/portal/google/callback", google_callback, methods=["GET"]),
-    Route("/portal", dashboard, methods=["GET"]),
-    Route("/portal/add", add_get, methods=["GET"]),
-    Route("/portal/add", add_post, methods=["POST"]),
-    Route("/portal/add/confirm", add_confirm, methods=["POST"]),
     Route("/portal/submission/{id:int}/delete", submission_delete, methods=["POST"]),
     Route("/portal/flyer", flyer_get, methods=["GET"]),
     Route("/portal/flyer", flyer_post, methods=["POST"]),
@@ -978,5 +650,4 @@ routes = [
     Route("/portal/listing/{vertical}/{id:int}/photo", photo_upload, methods=["POST"]),
     Route("/portal/listing/{vertical}/{id:int}/photo/{photo_id:int}/delete",
           photo_delete, methods=["POST"]),
-    Route("/portal/logout", logout, methods=["GET"]),
 ]

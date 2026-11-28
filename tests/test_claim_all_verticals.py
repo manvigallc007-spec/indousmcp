@@ -71,33 +71,45 @@ def test_owned_includes_claims_across_verticals():
 
 
 # --------------------------------------------------------------- self-serve /claim/start
-def test_claim_start_with_on_file_email_creates_claim():
+def test_claim_start_with_on_file_email_creates_claim(monkeypatch):
+    from indo_usa_mcp.web import addbiz
     gid = _mk("groceries", "ZZTEST Start Grocery", email="owner@g.com")
     try:
+        # anonymous -> asked to sign up first, then comes back here
+        r = _client.get(f"/claim/start/groceries/{gid}", follow_redirects=False)
+        assert r.status_code == 303 and f"next=/claim/start/groceries/{gid}" in r.headers["location"]
+        monkeypatch.setattr(addbiz, "portal_email", lambda req: "zztest-claimer@gmail.com")
         html = _client.get(f"/claim/start/groceries/{gid}").text
-        assert "/claim?token=" in html                          # dev inline verify link (no SMTP)
+        assert "Email the address on file" in html and "Upload proof" in html
+        r = _client.post(f"/claim/email/groceries/{gid}")
+        assert r.status_code == 200 and "/claim?token=" in r.text   # dev inline verify link (no SMTP)
         assert db.query_one("SELECT count(*) AS n FROM claims WHERE vertical='groceries' AND record_id=%s",
                             (gid,))["n"] == 1
     finally:
         _cleanup("groceries", gid)
 
 
-def test_claim_start_without_email_routes_to_contact():
+def test_claim_start_without_email_routes_to_contact(monkeypatch):
+    from indo_usa_mcp.web import addbiz
     gid = _mk("groceries", "ZZTEST No Email Grocery")             # no email on file
+    monkeypatch.setattr(addbiz, "portal_email", lambda req: "zztest-claimer@gmail.com")
     try:
         html = _client.get(f"/claim/start/groceries/{gid}").text
-        assert "contact us" in html.lower() and "/contact" in html
+        assert "Email the address on file" not in html            # nothing on file to email
+        assert "Upload proof" in html and "/contact" in html      # proof or a human
         assert db.query_one("SELECT count(*) AS n FROM claims WHERE vertical='groceries' AND record_id=%s",
-                            (gid,))["n"] == 0                     # no claim created without a verify path
+                            (gid,))["n"] == 0                     # no claim created just by looking
     finally:
         _cleanup("groceries", gid)
 
 
-def test_claim_start_already_claimed():
+def test_claim_start_already_claimed(monkeypatch):
+    from indo_usa_mcp.web import addbiz
     gid = _mk("groceries", "ZZTEST Claimed Grocery", email="o@g.com")
     verticals.set_claimed("groceries", gid, True)
+    monkeypatch.setattr(addbiz, "portal_email", lambda req: "zztest-someone@gmail.com")
     try:
-        assert "already claimed" in _client.get(f"/claim/start/groceries/{gid}").text.lower()
+        assert "already managed" in _client.get(f"/claim/start/groceries/{gid}").text.lower()
     finally:
         _cleanup("groceries", gid)
 
@@ -108,7 +120,7 @@ def test_claim_post_signs_in_and_redirects_to_manage():
     try:
         tok = outreach.create_claim(sid, "form", "o@s.com", vertical="sweets")["token"]
         r = _client.post("/claim", data={"token": tok, "email": "o@s.com"}, follow_redirects=False)
-        assert r.status_code == 303 and r.headers["location"] == f"/portal/listing/sweets/{sid}"
+        assert r.status_code == 303 and r.headers["location"] == "/account/business?claimed=1"
         assert db.query_one("SELECT is_claimed FROM sweets WHERE id=%s", (sid,))["is_claimed"] is True
     finally:
         _cleanup("sweets", sid)

@@ -25,9 +25,22 @@ from ..config import settings
 from . import i18n, seo
 from .auth import portal_email, verify_captcha
 from .common import captcha_field, share_html
-from .landing import _FEATURED, _cathead, _label, _page
+from .landing import _FEATURED, _label, _page
+from . import addbiz as _addbiz
+from .cards import CSS as _CARDS_CSS
 
 _CSS = """<style>
+.lhero{display:grid;grid-template-columns:minmax(0,380px) 1fr;gap:22px;align-items:start;margin:6px 0 14px}
+.lhero-media{aspect-ratio:4/3;border-radius:var(--r-xl);overflow:hidden;background:var(--panel-2)}
+.lhero-media img{width:100%;height:100%;object-fit:cover;display:block}
+.lhero-media.nophoto{display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 10%,var(--panel-2))}
+.lhero-body h1{margin:6px 0 6px}
+.lhero-rate{margin:0 0 8px} .lhero-rate .rate{font-size:15px} .lhero-rate .stars{font-size:16px}
+.lhero-actions{border-top:0;padding-top:4px;margin-top:10px}
+.lhero-actions .qa-save{margin-left:0}
+.lhero .vtag{display:inline-flex;align-items:center;gap:5px}
+@media(max-width:720px){.lhero{grid-template-columns:1fr}.lhero-media{aspect-ratio:16/9}}
+""" + _CARDS_CSS + """
 
 .lh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:2px 0 4px}
 .lh .rate{color:var(--warn);font-weight:600}.lh .muted{font-size:14px}
@@ -108,18 +121,6 @@ def _features_html(r: dict) -> str:
         return ""
     chips = "".join(f"<span class='fchip'>{html.escape(f)}</span>" for f in feats)
     return f"<div class='feats'>{chips}</div>"
-
-
-def _ratings_html(r: dict, tr: dict) -> str:
-    parts = []
-    cr, crc = r.get("community_rating"), r.get("community_rating_count") or 0
-    if cr:
-        parts.append(f"<span class='rate'>★ {cr:.1f} ({crc} {html.escape(tr['community'])})</span>")
-    if r.get("rating"):
-        rc = r.get("rating_count")
-        parts.append("<span class='muted'>★ " + html.escape(str(r["rating"]))
-                     + (f" ({rc})" if rc else "") + f" {html.escape(tr['from_web'])}</span>")
-    return " &nbsp;·&nbsp; ".join(parts)
 
 
 def _reviews_html(items: list[dict], tr: dict) -> str:
@@ -280,22 +281,8 @@ def listing_page(request: Request) -> HTMLResponse:
     loc = ", ".join(x for x in (r.get("city"), (r["state"].upper() if r.get("state") else None)) if x)
     addr = r.get("address_full") or loc
     label = _label(v)
-    ratings = _ratings_html(r, tr)
     directions = (f"https://www.google.com/maps/dir/?api=1&destination={r['lat']},{r['lng']}"
                   if r.get("lat") and r.get("lng") else "")
-    links = " &nbsp;·&nbsp; ".join(x for x in (
-        (f"<a class='trk' data-k='website' href='{html.escape(r['website'])}' rel='nofollow' "
-         f"target='_blank'>Website</a>" if r.get("website") else ""),
-        (f"<a class='trk' data-k='call' href='tel:{html.escape(r['phone'])}'>{html.escape(r['phone'])}</a>"
-         if r.get("phone") else ""),
-        (f"<a class='trk' data-k='directions' href='{directions}' target='_blank' rel='noopener'>Directions</a>"
-         if directions else ""),
-    ) if x)
-    verified = (f" <span style='color:#1565c0;font-weight:600'>✓ {html.escape(tr['owner_verified'])}</span>"
-                if r.get("is_claimed") else "")
-    claim_cta = ("" if r.get("is_claimed") else
-                 f"<a href='/claim/start/{v}/{listing_id}' class='muted' style='font-size:13px'>"
-                 "Own this business? Claim it →</a>")
 
     ok = request.query_params.get("ok")
     banner = ""
@@ -306,25 +293,54 @@ def listing_page(request: Request) -> HTMLResponse:
     elif ok == "suggest":
         banner = "<div class='banner ok'>✓ Thanks — we'll review your suggestion.</div>"
 
+    from . import cards as _cards
+    from .icons import icon as _ic, cat_icon as _cic
+    from .. import deals as _deals
+    has_deal = bool(_deals.for_listing(v, listing_id))
+    badges = ""
+    if r.get("is_featured"):
+        badges += f"<span class='pill pill-warn'>{_ic('star', 12)}{html.escape(tr['featured'])}</span>"
+    if has_deal:
+        badges += f"<span class='pill pill-deal'>{_ic('ticket', 12)}Deal available</span>"
+    if r.get("is_claimed"):
+        badges += f"<span class='pill pill-info'>{_ic('badge-check', 12)}{html.escape(tr['owner_verified'])}</span>"
+    actions = ""
+    if r.get("phone"):
+        actions += f"<a class='qa trk' data-k='call' href='tel:{html.escape(r['phone'])}'>{_ic('phone', 16)}<span>Call</span></a>"
+    if directions:
+        actions += f"<a class='qa trk' data-k='directions' href='{directions}' target='_blank' rel='noopener'>{_ic('navigation', 16)}<span>Directions</span></a>"
+    if r.get("website"):
+        actions += f"<a class='qa trk' data-k='website' href='{html.escape(r['website'])}' rel='nofollow' target='_blank'>{_ic('external', 16)}<span>Website</span></a>"
+    _email = portal_email(request) or ""
+    actions += _cards.save_button(v, listing_id, saved=bool(_email and accounts.is_saved(_email, v, listing_id)),
+                                  email=_email, back=f"/listing/{v}/{listing_id}")
+    hero_img = (f"<div class='lhero-media'><img src='{html.escape(r['photo_url'])}' alt='{html.escape(r['name'])}' "
+                f"onerror='this.parentNode.remove()'></div>" if r.get("photo_url") else
+                f"<div class='lhero-media nophoto' style='--c:var(--cat-{v})'>{_cic(v, 44)}</div>")
+    if ok == "message":
+        banner = "<div class='banner ok'>✓ Your message was sent to the business.</div>"
     body = (
         _CSS.replace('<style>', '<style>' + photos_mod.CSS)
         + f"<nav class='crumbs'><a href='/browse'>{html.escape(tr['browse'])}</a> › "
-        + f"<a href='/browse/{v}'>{html.escape(label)}</a> › {html.escape(r['name'])}</nav>"
-        + _cathead(v)
+        + f"<a href='/browse/{v}'>{html.escape(label)}</a>"
+        + (f" › <a href='/browse/{v}/{html.escape((r.get('state') or '').lower())}/{html.escape((r.get('city') or '').lower().replace(' ', '-'))}'>{html.escape(r['city'])}</a>" if r.get("city") and r.get("state") else "")
+        + f" › {html.escape(r['name'])}</nav>"
         + banner
-        + f"<h1>{html.escape(r['name'])}{verified}</h1>"
-        + "<p style='margin:6px 0 10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center'>"
-        + _save_button(request, v, listing_id)
-        + share_html(f"/listing/{v}/{listing_id}", f"{r['name']} on {settings.platform_name}")
-        + claim_cta + "</p>"
+        + f"<section class='lhero'>{hero_img}<div class='lhero-body'>"
+        + f"<span class='vtag'>{_cic(v, 13)} {html.escape(label)}</span>"
+        + f"<h1>{html.escape(r['name'])}</h1>"
+        + (f"<div class='lhero-rate'>{_cards.rating_html(r, tr)}</div>" if (r.get('community_rating') or r.get('rating')) else "")
+        + (f"<div class='bc-badges'>{badges}</div>" if badges else "")
+        + (f"<p class='lmeta'>{_ic('map-pin', 15)} {html.escape(addr)}</p>" if addr else "")
+        + (f"<p class='lmeta'>{_ic('phone', 15)} <a class='trk' data-k='call' href='tel:{html.escape(r['phone'])}'>"
+           f"{html.escape(r['phone'])}</a></p>" if r.get("phone") else "")
+        + f"<div class='bc-actions lhero-actions'>{actions}"
+        + share_html(f"/listing/{v}/{listing_id}", f"{r['name']} on {settings.platform_name}") + "</div>"
+        + (f"<p class='muted' style='font-size:13px;margin:8px 0 0'><a href='/claim/start/{v}/{listing_id}'>{_ic('shield-check', 13)} Own this business? Claim it →</a></p>"
+           if not r.get("is_claimed") else "")
+        + "</div></section>"
         + _offers_html(v, listing_id)
-        + (f"<img src='{html.escape(r['photo_url'])}' alt='{html.escape(r['name'])}' loading='lazy' "
-           f"onerror='this.remove()' style='width:100%;max-height:300px;object-fit:cover;"
-           f"border-radius:14px;margin:8px 0'>" if r.get("photo_url") else "")
         + photos_mod.gallery_html(v, listing_id, r["name"])
-        + (f"<div class='lh'>{ratings}</div>" if ratings else "")
-        + (f"<p class='lmeta'>📍 {html.escape(addr)}</p>" if addr else "")
-        + (f"<p class='lmeta'>{links}</p>" if links else "")
         + mapview.render([r | {"vertical": v}], v, title=f"Map of {r['name']}",
                          height=300, collapsed=False)
         + _trust_html(r)
@@ -339,6 +355,7 @@ def listing_page(request: Request) -> HTMLResponse:
         + _aspects_html(ai)
         + _reviews_html(items, tr)
         + _form_html(v, listing_id, tr)
+        + _addbiz.message_form(v, listing_id, r, portal_email(request) or '')
         + _suggest_form(v, listing_id)
         # Real per-listing analytics: a human view beacon on load + tap beacons on call/website/
         # directions (sendBeacon so it survives navigation). Feeds the owner's dashboard metrics.

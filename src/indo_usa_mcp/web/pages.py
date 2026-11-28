@@ -18,9 +18,7 @@ from .. import inbox
 from ..config import settings
 from . import i18n, seo
 from .auth import verify_captcha
-from .common import NAV_CSS, nav_html, tabbar_html
 from .common import captcha_field
-from .theme import head_tags, skip_link
 
 # SEO keywords (Google) — Namaste America is the app brand; Dost is the assistant.
 _KEYWORDS = ("Namaste America, Indian America, Indian-American directory, Indian restaurants near me, "
@@ -85,51 +83,25 @@ def footer_html() -> str:
         f"<a href='/contact'>Contact</a></p></footer>")
 
 
+_DOC_CSS = """
+ h1{font-size:28px;margin:22px 0 6px} h2{font-size:19px;margin:24px 0 6px}
+ .lead{color:var(--muted);font-size:16.5px} ul{padding-left:20px} li{margin:4px 0}
+ .ok{color:var(--ok)} .err{color:var(--err)}
+ .cta{display:inline-block;background:var(--brand-fill);color:var(--on-brand);border-radius:10px;padding:10px 16px;
+  font-weight:600;margin-top:8px} .cta:hover{text-decoration:none}
+ footer.inpage{display:none}
+"""
+
+
 def _doc(path: str, title: str, desc: str, body: str, status: int = 200,
          extra_jsonld: str = "") -> HTMLResponse:
+    """A reading-width content page (about, legal, FAQ, contact) in the site shell."""
+    from . import shell
     base = settings.public_web_url.rstrip("/")
-    url, img = base + path, base + "/og.png"
-    t, d = html.escape(title), html.escape(desc)
-    doc = f"""<!doctype html><html lang="{i18n.html_lang()}"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{t} · {html.escape(settings.platform_name)}</title>
-<meta name="description" content="{d}">
-<link rel="canonical" href="{html.escape(url)}">
-<meta property="og:title" content="{t}"><meta property="og:description" content="{d}">
-<meta property="og:type" content="website"><meta property="og:url" content="{html.escape(url)}">
-<meta property="og:image" content="{html.escape(img)}">
-<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
-<meta property="og:image:type" content="image/png">
-<meta property="og:site_name" content="{html.escape(settings.platform_name)}">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="{t}"><meta name="twitter:description" content="{d}">
-<meta name="twitter:image" content="{html.escape(img)}">
-{head_tags()}
-<meta name="keywords" content="{html.escape(_KEYWORDS)}">
-<script type="application/ld+json">{_org_jsonld()}</script>{extra_jsonld}
-<link rel="icon" type="image/svg+xml" href="/icon.svg"><meta name="theme-color" content="#e8772e">
-<style>
-/* Tokens come from /theme.css; this page keeps one deliberate override. */
- :root{{--line:var(--panel-3)}}
-body{{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);
- background:var(--bg);margin:0;padding:0;line-height:1.6}}
-.pgwrap{{max-width:760px;margin:0 auto;padding:0 18px 48px}}
-a{{color:var(--brand);text-decoration:none}} a:hover{{text-decoration:underline}}
-{NAV_CSS}
-h1{{font-size:26px;margin:26px 0 6px}} h2{{font-size:18px;margin:24px 0 6px}}
-.lead{{color:var(--muted);font-size:16px}} ul{{padding-left:20px}} li{{margin:4px 0}}
-.ok{{color:var(--ok)}} .err{{color:var(--err)}}
-.cta{{display:inline-block;background:var(--brand-fill);color:var(--on-brand);border-radius:10px;padding:10px 16px;
- font-weight:600;margin-top:8px}} .cta:hover{{text-decoration:none}}
-footer{{margin-top:40px;border-top:1px solid var(--line);padding-top:18px;font-size:13px;color:var(--muted)}}
-footer a{{color:var(--accent)}} .flinks{{margin-bottom:8px}} .attr{{margin:6px 0}}
-</style></head><body>
-{skip_link()}
-{nav_html()}
-<div class="pgwrap"><main id="main">{body}</main>
-{footer_html()}</div>
-{tabbar_html()}</body></html>"""
-    return HTMLResponse(doc, status_code=status)
+    head = (f'<meta name="keywords" content="{html.escape(_KEYWORDS)}">'
+            f'<script type="application/ld+json">{_org_jsonld()}</script>{extra_jsonld}')
+    return shell.page(title, body, desc=desc, canonical=base + path, status=status, width="read",
+                      css=_DOC_CSS, head=head)
 
 
 _ABOUT_CSS = """<style>
@@ -156,7 +128,7 @@ def about(request: Request) -> HTMLResponse:
   <span class="pill">🛒 Groceries</span><span class="pill">🎉 Events</span><span class="pill">🩺 Doctors</span>
   <span class="pill">⚖️ Immigration</span><span class="pill">🧾 CPAs</span><span class="pill">🤝 Community</span></div>
  <div class="ctarow"><a class="cta" href="/">💬 Ask {a}</a> <a class="cta" href="/browse">🗂️ Browse by city</a>
-  <a class="cta" href="/submit">➕ Add your business</a></div>
+  <a class="cta" href="/add-business">➕ Add your business</a></div>
 </section>
 
 <h2>For everyone</h2>
@@ -174,7 +146,7 @@ def about(request: Request) -> HTMLResponse:
   (we publish SEO-friendly pages + structured data for every listing).</li>
  <li><b>Free</b> to list, claim and correct — you stay in control of your own listing.</li>
  <li><b>Always fresh</b> — autonomous agents keep details current, and you can update anytime.</li>
-</ul><a class="cta" href="/submit">➕ Add your business — free →</a></div>
+</ul><a class="cta" href="/add-business">➕ Add your business — free →</a></div>
 
 <h2>Modern AI features</h2>
 <div class="feat">
@@ -194,7 +166,7 @@ def about(request: Request) -> HTMLResponse:
 
 <p class="lead" style="margin-top:18px">Focused on the Indian (from India) diaspora in the USA — a
  little India, searchable by the world.</p>
-<div class="ctarow"><a class="cta" href="/">💬 Ask {a}</a> <a class="cta" href="/submit">➕ Add your business</a></div>"""
+<div class="ctarow"><a class="cta" href="/">💬 Ask {a}</a> <a class="cta" href="/add-business">➕ Add your business</a></div>"""
     return _doc("/about", f"{settings.platform_name} — Indian America, searchable by people & AI",
                 f"{settings.platform_name} is an agent-first directory & AI guide ({settings.assistant_name}) "
                 "for Indians from India in the USA — find restaurants, temples, groceries, events, "
@@ -373,7 +345,7 @@ def contact(request: Request) -> HTMLResponse:
     body = _CONTACT_CSS + f"""<h1>Contact us</h1>
 <p class="lead">Questions, ideas, corrections, or data you'd like us to add — send us a message and
  we'll get back to you. (Fastest help: just <a href="/chat">ask {a}</a> or
- <a href="/submit">add a business</a>.)</p>
+ <a href="/add-business">add a business</a>.)</p>
 <form class="cform" method="post" action="/contact" autocomplete="on">
  <input class="hp" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
  <label>Your name</label><input name="name" maxlength="120">
@@ -441,7 +413,7 @@ def _faq_pairs() -> list[tuple[str, str]]:
          "Anyone can leave a star rating and review on a listing. Reviews are public and moderated — "
          "spam, abuse, and fake content are removed."),
         ("My business is wrong or missing.",
-         "You can <a href='/submit'>add it</a> or claim and correct an existing listing for free."),
+         "You can <a href='/add-business'>add it</a> or claim and correct an existing listing for free."),
         ("Is this only for Indian (from India) businesses?",
          "Yes — it focuses on the Indian (from India) / Indian-American diaspora in the USA."),
     ]

@@ -99,7 +99,9 @@ def test_manage_page_owner_only(monkeypatch):
         monkeypatch.setattr(portal, "portal_email", lambda req: _E)
         _published_review(rid)
         html = _client.get(f"/portal/listing/restaurants/{rid}").text
-        assert "Offers" in html and "Reply" in html and "Draft with AI" in html
+        assert "Reply" in html and "Draft with AI" in html
+        assert "Customer messages" in html and "Announcements" in html
+        assert "Create a coupon on DealsBanana" in html and "dealsbanana.com" in html   # deals live there
         # a different signed-in user can't manage it
         monkeypatch.setattr(portal, "portal_email", lambda req: "intruder@example.com")
         assert _client.get(f"/portal/listing/restaurants/{rid}", follow_redirects=False).status_code == 403

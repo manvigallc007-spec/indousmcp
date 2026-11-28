@@ -173,6 +173,16 @@ class Settings(BaseSettings):
     def google_oauth_enabled(self) -> bool:
         return bool(self.google_oauth_client_id and self.google_oauth_client_secret)
 
+    # "Continue with Facebook" (optional, free). Create an app at developers.facebook.com, add the
+    # Facebook Login product, and register <PUBLIC_WEB_URL>/auth/facebook/callback as a Valid OAuth
+    # Redirect URI. The app secret is a SECRET (.env only). Blank = the button is not shown.
+    facebook_app_id: str = ""
+    facebook_app_secret: str = ""
+
+    @property
+    def facebook_login_enabled(self) -> bool:
+        return bool(self.facebook_app_id and self.facebook_app_secret)
+
     # Captcha for the business-registration form. By default a free, self-contained signed math
     # challenge is used (no account, no external call). Optionally set Cloudflare Turnstile keys
     # (free at dash.cloudflare.com -> Turnstile) for a stronger widget; blank = use the math captcha.

@@ -11,7 +11,7 @@ def test_for_business_page_renders():
     t = r.text
     assert "List your business" in t
     assert "Model Context Protocol" in t           # the agent-first pitch
-    assert "/portal/login" in t and "/submit" in t  # register + add-a-listing CTAs
+    assert "/add-business" in t and "/login" in t  # add/claim + sign-in CTAs
 
 
 def test_for_business_in_sitemap():
