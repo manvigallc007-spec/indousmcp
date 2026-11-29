@@ -84,6 +84,18 @@ def compute_daily_report() -> dict[str, Any]:
         "SELECT count(*) FROM claims WHERE claimed_at::date = current_date")
     growth["featured_total"] = sum(v["featured"] for v in per_vertical.values())
 
+    growth["posters"] = _poster_stats()
+    health["poster_review_pending"] = growth["posters"].get("pending", 0)
+    try:
+        from . import llm_budget
+        growth["paid_llm"] = llm_budget.status()
+    except Exception:
+        growth["paid_llm"] = {}
+    try:
+        growth["h1b_sponsors"] = _scalar("SELECT count(*) FROM h1b_sponsors WHERE is_active AND deleted_at IS NULL")
+    except Exception:
+        growth["h1b_sponsors"] = 0
+
     metrics = {"health": health, "growth": growth}
 
     # Deltas vs the most recent previous report.
@@ -97,6 +109,36 @@ def compute_daily_report() -> dict[str, Any]:
         "ON CONFLICT (report_date) DO UPDATE SET metrics = EXCLUDED.metrics, created_at = now()",
         (Jsonb(metrics),))
     return {"metrics": metrics, "deltas": deltas}
+
+
+def _poster_stats() -> dict[str, Any]:
+    """Last-24h poster activity from post_attempts + current queue, so failures are visible daily."""
+    def q(sql: str) -> int:
+        try:
+            return _scalar(sql)
+        except Exception:
+            return 0
+    out: dict[str, Any] = {
+        "live": q("SELECT count(*) FROM posts WHERE status='live' AND expires_at > now()"),
+        "pending": q("SELECT count(*) FROM posts WHERE status='pending'"),
+        "needs_info": q("SELECT count(*) FROM posts WHERE status='needs_info'"),
+        "went_live_24h": q("SELECT count(*) FROM posts WHERE went_live_at > now() - interval '24 hours'"),
+        "attempts_24h": q("SELECT count(*) FROM post_attempts WHERE created_at > now() - interval '24 hours'"),
+        "guest_previews_24h": q("SELECT count(*) FROM post_attempts WHERE outcome='preview' "
+                                "AND created_at > now() - interval '24 hours'"),
+        "organizations": q("SELECT count(*) FROM user_profiles WHERE org_slug IS NOT NULL"),
+        "invites_sent_total": q("SELECT count(*) FROM post_invites"),
+    }
+    try:
+        out["failures_24h"] = [
+            {"outcome": r["outcome"], "n": r["n"], "example": (r["detail"] or "")[:140]} for r in db.query(
+                "SELECT outcome, count(*) AS n, max(detail) AS detail FROM post_attempts "
+                "WHERE created_at > now() - interval '24 hours' AND outcome NOT IN "
+                "('live','pending','needs_info','preview','needs_login','daily_limit','live_limit','guest_limit',"
+                "'draft_expired','disabled','empty') GROUP BY outcome ORDER BY n DESC LIMIT 6")]
+    except Exception:
+        out["failures_24h"] = []
+    return out
 
 
 def _deltas(today: dict, prev: dict | None) -> dict[str, Any]:
@@ -134,6 +176,10 @@ def render_text(report: dict) -> str:
         attn.append(f"  {h['approvals_pending']} approval(s) pending  → /admin/approvals")
     if h.get("feedback_pending"):
         attn.append(f"  {h['feedback_pending']} correction(s) to review  → /admin/feedback")
+    if h.get("poster_review_pending"):
+        attn.append(f"  {h['poster_review_pending']} poster(s) waiting for review  → /admin/posts")
+    for f in (g.get("posters") or {}).get("failures_24h", []):
+        attn.append(f"  {f['n']} poster upload(s) failed: {f['outcome']} — {f['example']}  → /admin/posts")
     if attn:
         lines += ["NEEDS YOUR ATTENTION:"] + attn + ["", f"  (Open the admin: "
                   f"{settings.public_web_url.rstrip('/')}/admin/ops )", ""]
@@ -154,4 +200,17 @@ def render_text(report: dict) -> str:
               f"  raw backlog: {h.get('raw_backlog', {})}",
               "", f"Featured (live paid placements): {g['featured_total']}",
               f"New claims today: {g['claims_today']}"]
+    p = g.get("posters") or {}
+    if p:
+        lines += ["", "POSTERS:",
+                  f"  live now: {p.get('live', 0)}  went live 24h: {p.get('went_live_24h', 0)}  "
+                  f"waiting for review: {p.get('pending', 0)}  needs details: {p.get('needs_info', 0)}",
+                  f"  uploads 24h: {p.get('attempts_24h', 0)} (signed-out previews: {p.get('guest_previews_24h', 0)})  "
+                  f"organizer pages: {p.get('organizations', 0)}  invites sent (all time): {p.get('invites_sent_total', 0)}"]
+    spend = g.get("paid_llm") or {}
+    if spend:
+        lines += ["", "PAID AI (Claude, last resort):",
+                  f"  today ${float(spend.get('spent_today_usd', 0) or 0):.2f} of ${float(spend.get('daily_cap_usd', 0) or 0):.2f} cap"]
+    if g.get("h1b_sponsors") is not None:
+        lines.append(f"H-1B sponsors loaded: {g['h1b_sponsors']:,}")
     return "\n".join(lines)

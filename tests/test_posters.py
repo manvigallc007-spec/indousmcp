@@ -758,3 +758,21 @@ def test_organizer_profile_page(env, monkeypatch):
     assert client.get("/org/nope-not-here").status_code == 404
     posters.set_org(OWNER, "")                                   # blank name removes the page
     assert posters.org_for(OWNER) is None
+
+
+def test_today_feed_and_digest_show_new_posters(env):
+    from indo_usa_mcp import today
+    _trust()
+    p = posters.process(OWNER, _png(color=(33, 66, 99)))["post"]
+    feed = today.assemble(city=p.get("city"), state=p.get("state"))
+    assert any(x["path"] == posters.path_for(p) for x in feed["posters"])
+    txt = today.render_digest_text(feed, "https://example.org")
+    assert "New on the community board" in txt and f"https://example.org{posters.path_for(p)}" in txt
+    assert "Post your poster free" in txt
+    assert client.get("/today").status_code == 200
+
+
+def test_daily_report_includes_posters():
+    from indo_usa_mcp import reporting
+    t = reporting.render_text(reporting.compute_daily_report())
+    assert "POSTERS:" in t and "uploads 24h" in t

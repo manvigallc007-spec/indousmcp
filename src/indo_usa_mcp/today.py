@@ -116,6 +116,28 @@ def assemble(*, city: str | None = None, state: str | None = None, languages: li
     except Exception:
         out["events"] = []
 
+    # Community posters (events, classes, promotions, notices) -- newest near the viewer: city, then
+    # state, then anywhere, so the section shows people what neighbours are posting.
+    try:
+        from . import posters
+        rows = []
+        if posters.enabled():
+            if city:
+                rows = posters.live(city=city, state=state, newest=True, limit=4)
+            if not rows and state:
+                rows = posters.live(state=state, newest=True, limit=4)
+            if not rows:
+                rows = posters.live(newest=True, limit=4)
+        out["posters"] = []
+        for p in rows:
+            s = posters.local(p.get("start_at"), p.get("state"))
+            when = (f"{s:%a %b} {s.day}" if hasattr(s, "strftime") else (p.get("recurrence") or ""))
+            out["posters"].append({"title": p["title"], "path": posters.path_for(p), "when": when,
+                                   "city": p.get("city"), "thumb": posters.thumb_src(p),
+                                   "kind": posters.KINDS.get(p["kind"], "")})
+    except Exception:
+        out["posters"] = []
+
     # New Indian movies in the viewer's language(s)
     try:
         from . import movies
@@ -178,6 +200,13 @@ def render_digest_text(feed: dict, base_url: str) -> str:
             loc = ", ".join(x for x in (e.get("venue_name"), e.get("city")) if x)
             lines.append(f"• {e['name']}" + (f" — {when}" if when else "") + (f" ({loc})" if loc else ""))
         lines.append(f"  {base}/events")
+    ps = feed.get("posters") or []
+    if ps:
+        lines += ["", "📮 New on the community board:"]
+        for p in ps[:4]:
+            meta = " · ".join(x for x in (p.get("when"), p.get("city")) if x)
+            lines.append(f"• {p['title']}" + (f" ({meta})" if meta else "") + f"  {base}{p['path']}")
+        lines.append(f"  Got an event or a sale? Post your poster free: {base}/post")
     mv = feed.get("movies") or []
     if mv:
         lines += ["", "🎬 Indian movies in theaters:"]

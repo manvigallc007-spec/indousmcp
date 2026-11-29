@@ -60,6 +60,20 @@ def _render(feed: dict, *, signed_in: bool, has_city: bool) -> str:
         parts.append(_section("📅 Events coming up" + (f" near {loc}" if feed.get("city") else ""),
                               rows + "<p><a href='/events'>See all events →</a></p>"))
 
+    # Community posters
+    ps = feed.get("posters") or []
+    if ps:
+        rows = "".join(
+            f"<div class='lc' style='display:flex;gap:12px;align-items:center'>"
+            + (f"<img src='{_esc(p['thumb'])}' alt='' loading='lazy' width='56' height='72' "
+               "style='width:56px;height:72px;object-fit:cover;border-radius:8px;flex:none'>" if p.get("thumb") else "")
+            + f"<div><a href='{_esc(p['path'])}'>{_esc(p['title'])}</a><div class='muted' style='font-size:13px'>"
+            + _esc(" · ".join(x for x in (p.get("kind"), p.get("when"), p.get("city")) if x)) + "</div></div></div>"
+            for p in ps)
+        parts.append(_section("📮 New on the community board",
+                              rows + "<p><a href='/board'>See the board →</a> · "
+                              "<a href='/post'>Post your poster free</a></p>"))
+
     # New movies in your language
     mv = feed.get("movies") or []
     if mv:
