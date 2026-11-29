@@ -1328,10 +1328,95 @@ def _fb_caption(p: dict) -> str:
         bits.append(f"📍 {loc}")
     if p.get("description"):
         bits.append(p["description"][:300])
+    x = extras(p)
+    if x["price"]:
+        bits.append(f"🎟 {x['price']}")
     bits.append(f"Details: {url_for(p)}")
+    bits.append(f"📮 Organizing something? Post your poster free: {_base()}/post")
     tag = re.sub(r"[^A-Za-z0-9]", "", p.get("city") or "")
     bits.append("#IndianAmerican #Desi" + (f" #{tag}" if tag else ""))
     return "\n".join(bits)
+
+
+# =============================================================================== organizer invites
+# A one-time, CAN-SPAM-compliant note to organizers of events we already list (scraped from public
+# calendars): "your event is on our site -- add the poster free". Never automatic: an admin previews
+# the exact email in Admin -> Posters and presses Send. One email per address, ever; unsubscribed
+# addresses are skipped; shares the outreach daily send cap.
+def invite_candidates(limit: int = 50) -> list[dict]:
+    from .pipeline import compliance
+    rows = db.query(
+        "SELECT DISTINCT ON (lower(e.email)) e.id, e.name, e.email, e.organizer, e.city, e.state, e.start_at "
+        "FROM events e WHERE e.email LIKE '%%@%%' AND e.deleted_at IS NULL AND e.status = 'approved' "
+        "AND coalesce(e.source_name, '') <> 'poster' AND e.post_id IS NULL "
+        "AND e.start_at > now() - interval '120 days' "
+        "AND NOT EXISTS (SELECT 1 FROM post_invites i WHERE i.email = lower(e.email)) "
+        "AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(e.email)) "
+        "ORDER BY lower(e.email), e.start_at DESC LIMIT %s", (limit * 3,))
+    out = [r for r in rows if not compliance.is_suppressed(r["email"])]
+    return out[:limit]
+
+
+def invite_message(ev: dict) -> tuple[str, str]:
+    from .pipeline import compliance
+    base = _base()
+    who = ev.get("organizer") or "there"
+    where = f" in {ev['city']}" if ev.get("city") else ""
+    inbox = (f" or email it to {settings.poster_inbox_address}" if settings.poster_inbox_enabled else "")
+    subject = f"Add your event poster free on {settings.platform_name}"
+    body = (
+        f"Hi {who},\n\n"
+        f"Your event “{ev['name']}”{where} is listed on {settings.platform_name} ({base}), a free guide "
+        "to Indian events, businesses and community news across the USA.\n\n"
+        "You can now post your poster or flyer for free, for this event or your next one. Drop in a photo "
+        "or PDF and it's online in about a minute, with:\n"
+        "  - its own page with the date, place, map and an Add-to-calendar button\n"
+        "  - a spot on our Community board, in Google search and in our assistant's answers\n"
+        "  - a share link for your WhatsApp groups, plus a QR code for your printed flyers\n\n"
+        f"Post it here: {base}/post{inbox}\n\n"
+        f"Thank you for bringing the community together,\nThe {settings.platform_name} team\n\n"
+        "--\n"
+        "You're getting this one-time note because your email is printed on a public listing for this "
+        "event. We won't email you about it again.\n"
+        f"Unsubscribe: {compliance.opt_out_link(ev['email'])}\n"
+        f"{settings.outreach_postal_address}")
+    return subject, body
+
+
+def invite_status() -> dict[str, Any]:
+    from .pipeline import compliance
+    sent_today = db.query_one("SELECT count(*) AS n FROM post_invites WHERE sent_at::date = "
+                              "(now() AT TIME ZONE 'utc')::date")["n"]
+    gate = compliance.gate_status()
+    return {"can_send": gate["can_send"], "blockers": gate["blockers"],
+            "remaining_today": max(0, compliance.remaining_quota() - sent_today),
+            "sent_total": db.query_one("SELECT count(*) AS n FROM post_invites")["n"]}
+
+
+def send_invites(limit: int = 20) -> dict[str, Any]:
+    """Send up to `limit` invitations (capped by the daily outreach quota). Admin-triggered only."""
+    from .pipeline import compliance, outreach
+    st = invite_status()
+    if not st["can_send"]:
+        return {"sent": 0, "error": "; ".join(st["blockers"]) or "outreach not allowed"}
+    n = min(limit, st["remaining_today"])
+    sent = 0
+    for ev in invite_candidates(n) if n > 0 else []:
+        subject, body = invite_message(ev)
+        if outreach.send_email(ev["email"], subject, body, list_unsubscribe=compliance.opt_out_link(ev["email"])):
+            db.execute("INSERT INTO post_invites (email, event_id) VALUES (lower(%s), %s) ON CONFLICT DO NOTHING",
+                       (ev["email"], ev["id"]))
+            sent += 1
+    return {"sent": sent}
+
+
+def qr_svg(p: dict) -> bytes:
+    """A QR code for the poster's page (SVG), for organizers to print on their next flyer."""
+    import segno
+    buf = io.BytesIO()
+    segno.make(url_for(p) + "?utm_source=qr", error="m").save(buf, kind="svg", scale=8, border=2,
+                                                                dark="#000000", light="#ffffff")
+    return buf.getvalue()
 
 
 def _fb_post_photo(p: dict) -> str:

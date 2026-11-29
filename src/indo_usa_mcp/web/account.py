@@ -617,7 +617,17 @@ def account_business(request: Request) -> HTMLResponse:
                    "free, two minutes.</p>"
                    f"<a class='btn btn-primary' href='/add-business'>{icon('plus', 16)}{esc(i18n.tr('nav_add_business'))}</a></div>")
     else:
-        content = (f"<div class='ob'>{cards_html}</div>{pending_html}"
+        promo = ""
+        if owned:
+            from .. import posters as _posters
+            if _posters.enabled():
+                promo = ("<div class='card' style='padding:14px 16px;margin-bottom:16px;border-left:4px solid var(--brand)'>"
+                         "<b>📣 Running a sale, grand opening, special or new class?</b> "
+                         "Post the flyer free — it goes on the Community board, into "
+                         f"{esc(settings.assistant_name)}'s answers and onto our Facebook page for "
+                         f"{settings.posts_max_days} days. "
+                         f"<a class='btn btn-primary' style='margin-left:6px' href='/post'>{icon('upload', 16)}Post a promotion</a></div>")
+        content = promo + (f"<div class='ob'>{cards_html}</div>{pending_html}"
                    f"<p style='margin-top:18px'><a class='btn btn-ghost' href='/add-business'>{icon('plus', 16)}Add another business</a> "
                    f"<a class='btn btn-ghost' href='/post'>{icon('upload', 16)}Post a poster</a></p>")
     body = _head(email, prof) + _tabs("/account/business", saved_n, biz_n, total_msgs) + banner + content

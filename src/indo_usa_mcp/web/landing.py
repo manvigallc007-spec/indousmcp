@@ -20,6 +20,7 @@ from starlette.routing import Route
 from .. import db, hours, verticals
 from ..config import settings
 from . import cards, i18n, images, mapview, seo, staticmap
+from . import theme as _theme
 from .chat import _CAT_BLURB, _CAT_COLOR
 from .common import share_html
 from .icons import cat_icon
@@ -1181,20 +1182,40 @@ def manifest(request: Request) -> Response:
         "name": settings.platform_name, "short_name": settings.platform_name[:12],
         "description": settings.platform_tagline,
         "start_url": "/", "scope": "/", "display": "standalone",
-        "background_color": "var(--bg)", "theme_color": "var(--brand-strong)",
+        # a manifest can't read CSS variables -- real colours from the theme tokens
+        "background_color": _theme.LIGHT["--bg"], "theme_color": _theme.BRAND_HEX,
         "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
                   {"src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any"}],
+        # Installed app (Android): "Share -> Namaste America" from the photo gallery sends the poster
+        # straight to /post. The service worker catches the POST (see _SW_JS) so it works signed out too.
+        "share_target": {"action": "/post/share", "method": "POST", "enctype": "multipart/form-data",
+                         "params": {"title": "title", "text": "text",
+                                    "files": [{"name": "poster", "accept": ["image/*", "application/pdf"]}]}},
+        "shortcuts": [{"name": "Post a poster", "url": "/post"}, {"name": "Ask Dost", "url": "/"}],
     }
     return Response(json.dumps(data), media_type="application/manifest+json")
 
 
 _SW_JS = """
-const C='na-shell-v11';
+const C='na-shell-v12';
 const SHELL=['/','/browse','/events','/icon.png','/theme.css','/map.css','/map.js','/manifest.webmanifest'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{
-  const req=e.request; if(req.method!=='GET') return;
+  const req=e.request;
+  // Share sheet -> /post/share: keep the shared poster in a cache, then open /post, whose page script
+  // picks it up and uploads it like a normal drop (same-origin fetch, so the sign-in cookie comes along).
+  if(req.method==='POST'&&new URL(req.url).pathname==='/post/share'){
+    e.respondWith((async()=>{
+      try{const fd=await req.formData();const f=fd.get('poster');
+        if(f&&f.size){const c=await caches.open('na-share');
+          await c.put('/shared-poster',new Response(f,{headers:{'content-type':f.type||'image/jpeg','x-name':encodeURIComponent(f.name||'poster')}}));}
+      }catch(x){}
+      return Response.redirect('/post?shared=1',303);
+    })());
+    return;
+  }
+  if(req.method!=='GET') return;
   const p=new URL(req.url).pathname;
   if(p.startsWith('/chat/api')||p.startsWith('/admin')||p.startsWith('/portal')) return; // never cache dynamic/auth
   e.respondWith(

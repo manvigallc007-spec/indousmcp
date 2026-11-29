@@ -152,6 +152,30 @@ async def upload_api(request: Request) -> JSONResponse:
     return result_json(await run_in_threadpool(posters.process, email, data, channel=channel), nxt=nxt)
 
 
+async def share_fallback(request: Request) -> Response:
+    """The share sheet posted here without the service worker (first launch / old cache): read it
+    the normal way and land on the result."""
+    email = portal_email(request)
+    data = await _read_upload(request)
+    if not data:
+        return RedirectResponse("/post", status_code=303)
+    if not email:
+        from .security import record_attempt, throttle_ip, too_many_attempts
+        key = "guestposter:" + throttle_ip(request)
+        if too_many_attempts(key, limit=_GUEST_READS_PER_HOUR, window=3600.0):
+            return RedirectResponse("/login?next=/post", status_code=303)
+        record_attempt(key)
+        res = await run_in_threadpool(posters.preview, data, channel="web")
+        if res.get("ok"):
+            request.session["poster_draft"] = res["token"]
+            return RedirectResponse("/login?next=/post", status_code=303)
+        return RedirectResponse("/post", status_code=303)
+    res = await run_in_threadpool(posters.process, email, data, channel="web")
+    if res.get("ok") and res["post"]["status"] == "live":
+        return RedirectResponse(posters.path_for(res["post"]), status_code=303)
+    return RedirectResponse("/account/posts", status_code=303)
+
+
 def has_draft(request: Request) -> bool:
     return bool(request.session.get("poster_draft"))
 
@@ -279,6 +303,9 @@ function guest(d){const v=d.preview||{};
   ${(v.missing||[]).length?'<p class="muted">After you sign in I\'ll ask for the '+esc(v.missing.join(' and '))+'.</p>':''}
   ${signin(d.signin)}</div></div>`;
   out.scrollIntoView({behavior:'smooth',block:'start'});}
+if(/[?&]shared=1/.test(location.search)&&window.caches){caches.open('na-share').then(c=>c.match('/shared-poster').then(r=>{
+  if(!r)return;c.delete('/shared-poster');history.replaceState(null,'','/post');
+  r.blob().then(b=>send(new File([b],decodeURIComponent(r.headers.get('x-name')||'poster'),{type:b.type||'image/jpeg'})));}));}
 if(window.__POSTER_CLAIM){out.innerHTML='<div class="msg">Publishing the poster you dropped in…</div>';
   fetch('/post/claim',{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok||d.error!=='draft_expired')show(d);else out.innerHTML='';}).catch(()=>{out.innerHTML='';});}
 function show(d){
@@ -526,6 +553,14 @@ def public_page(request: Request) -> Response:
                    "<label>Your email</label><input name='email' type='email' required>"
                    "<label>Message</label><textarea name='body' rows='4' required maxlength='2000'></textarea>"
                    + captcha_field() + "<button type='submit' class='btn btn-primary'>Send</button></form></details>")
+    qr_html = ""
+    if not ended:
+        qr_html = ("<details class='ctc'><summary>📱 QR code for this page</summary>"
+                   "<p class='muted' style='margin:6px 0'>Print it on your flyer or show it at the door — "
+                   "people scan it to see the details and share them.</p>"
+                   f"<img src='/post/{p['id']}/qr.svg' alt='QR code linking to this page' width='180' height='180' "
+                   "loading='lazy' style='background:var(--logo-bg);border-radius:8px;padding:6px'>"
+                   f"<p><a class='btn btn-ghost' href='/post/{p['id']}/qr.svg?download=1'>Download QR code</a></p></details>")
     orig = ""
     if p.get("text_orig"):
         # Every word printed on the poster (performers, sponsors, prices, menus) as real page text, so
@@ -551,13 +586,23 @@ def public_page(request: Request) -> Response:
         + (f"<div class='muted' lang='{esc(p.get('lang') or 'en')}'>{esc(p['title_orig'])}</div>" if p.get("title_orig") else "")
         + (f"<p style='font-size:17px'>{esc(p.get('description') or '')}</p>" if p.get("description") else "")
         + f"<div class='facts'>{''.join(facts)}</div><div class='acts'>{''.join(acts)}</div>"
-        + orig + contact + rel_html + "</div>" + poster_img + "</div>")
+        + orig + contact + qr_html + rel_html + "</div>" + poster_img + "</div>")
     desc = (p.get("description") or p["title"])[:200]
     if p.get("city"):
         desc = f"{desc} — {p['city']}, {p.get('state') or ''}".strip()
     return shell.page(p["title"], body, desc=desc, canonical=canon, image=posters.share_image_url(p) or "",
                       jsonld=jsonld(p), noindex=noindex, css=_PAGE_CSS,
                       active="/events" if p["kind"] in ("event", "class") else "")
+
+
+def qr(request: Request) -> Response:
+    p = posters.get(int(request.path_params["id"]))
+    if not p or p["status"] not in ("live", "expired"):
+        return Response(status_code=404)
+    head = {"Cache-Control": "public, max-age=86400"}
+    if request.query_params.get("download"):
+        head["Content-Disposition"] = f'attachment; filename="{posters.slugify(p.get("title") or "poster")}-qr.svg"'
+    return Response(posters.qr_svg(p), media_type="image/svg+xml", headers=head)
 
 
 def ics(request: Request) -> Response:
@@ -822,6 +867,50 @@ def _admin_attempts() -> str:
             f"<th>Time</th><th>Why</th><th>Post</th></tr>{trs}</table></div>")
 
 
+_INVITE_RESULT: dict = {}
+
+
+def _admin_invites() -> str:
+    try:
+        st = posters.invite_status()
+        cands = posters.invite_candidates(50)
+    except Exception as exc:                       # e.g. table missing before init-db
+        return f"<p class='muted'>Organizer invitations unavailable: {esc(str(exc)[:120])}</p>"
+    res = ""
+    if _INVITE_RESULT:
+        r = _INVITE_RESULT
+        res = (f"<div class='muted' style='margin:6px 0'>Last send: {r.get('sent', 0)} sent"
+               + (" — " + esc(r["error"]) if r.get("error") else "") + "</div>")
+    more = "+" if len(cands) >= 50 else ""
+    head = ("<h3 style='margin-top:26px'>Invite event organizers</h3><p class='muted'>Organizers of events we list "
+            "from other sites, with a public email, who haven't been invited, aren't members and haven't "
+            f"unsubscribed: <b>{len(cands)}{more}</b>. Already invited: {st['sent_total']}. "
+            f"Each address gets ONE email, ever.</p>{res}")
+    if not cands:
+        return head
+    subject, body = posters.invite_message(cands[0])
+    preview = (f"<details class='ctc'><summary>Preview the email (to {esc(cands[0]['email'])})</summary>"
+               f"<p><b>Subject:</b> {esc(subject)}</p><pre style='white-space:pre-wrap;font:inherit'>{esc(body)}</pre></details>")
+    if not st["can_send"]:
+        btn = "<p class='msg err'>Sending is blocked: " + esc("; ".join(st["blockers"])) + "</p>"
+    elif st["remaining_today"] <= 0:
+        btn = "<p class='muted'>Today's outreach send limit is used up — try again tomorrow.</p>"
+    else:
+        n = min(20, st["remaining_today"], len(cands))
+        btn = (f"<form method='post' action='/admin/posts/invites' style='margin-top:10px'>"
+               f"<button class='btn btn-primary'>Send {n} invitation{'s' if n != 1 else ''}</button> "
+               f"<span class='muted'>(up to 20 at a time; today's limit left: {st['remaining_today']})</span></form>")
+    return head + preview + btn
+
+
+async def admin_invites(request: Request) -> Response:
+    if (r := require_admin(request)):
+        return r
+    _INVITE_RESULT.clear()
+    _INVITE_RESULT.update(await run_in_threadpool(posters.send_invites, 20))
+    return RedirectResponse("/admin/posts", status_code=303)
+
+
 async def admin_test(request: Request) -> Response:
     if (r := require_admin(request)):
         return r
@@ -861,7 +950,7 @@ async def admin_list(request: Request) -> Response:
             + ("".join(card(p) for p in rows) or "<p class='muted'>Nothing waiting.</p>")
             + "<h3 style='margin-top:26px'>Recently live / rejected</h3>"
             + "".join(card(p, actions=p["status"] == "rejected") for p in recent)
-            + "<h3 style='margin-top:26px'>Recent upload attempts</h3>" + _admin_attempts() + lim)
+            + "<h3 style='margin-top:26px'>Recent upload attempts</h3>" + _admin_attempts() + _admin_invites() + lim)
     return admin_page("Posters", body, active="Posters")
 
 
@@ -1051,10 +1140,12 @@ routes = [
     Route("/post", post_page, methods=["GET"]),
     Route("/post/upload", upload_api, methods=["POST"]),
     Route("/post/claim", claim_api, methods=["POST"]),
+    Route("/post/share", share_fallback, methods=["POST"]),
     Route("/post/{id:int}/answer", answer_api, methods=["POST"]),
     Route("/post/{id:int}/save", save_api, methods=["POST"]),
     Route("/post/{id:int}/contact", contact, methods=["POST"]),
     Route("/post/{id:int}.ics", ics, methods=["GET"]),
+    Route("/post/{id:int}/qr.svg", qr, methods=["GET"]),
     Route("/posts/extend", extend_link_get, methods=["GET"]),
     Route("/posts/extend", extend_link_post, methods=["POST"]),
     Route("/posts/{id:int}/extend", extend_post, methods=["POST"]),
@@ -1069,4 +1160,5 @@ routes = [
     Route("/admin/posts/{id:int}/reject", admin_reject, methods=["POST"]),
     Route("/admin/posts/limits", admin_limits, methods=["POST"]),
     Route("/admin/posts/test", admin_test, methods=["POST"]),
+    Route("/admin/posts/invites", admin_invites, methods=["POST"]),
 ]

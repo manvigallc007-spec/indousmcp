@@ -103,7 +103,7 @@ def test_events_come_from_the_calendar_not_the_place_search(monkeypatch):
 def test_events_with_no_local_match_say_so_and_show_elsewhere(monkeypatch):
     from indo_usa_mcp.events import queries as eq
     monkeypatch.setattr(eq, "get_indian_events",
-                        lambda **k: {"results": [] if (k.get("city") or k.get("state")) else [_ev("ZZ Far Mela", 9, "Edison")]})
+                        lambda **k: {"results": [] if (k.get("city") or k.get("state") or k.get("lat") is not None) else [_ev("ZZ Far Mela", 9, "Edison")]})
     out = ask("indian events in Dallas")
     assert "don't see upcoming Indian events in Dallas" in out["reply"] and out["cards"][0]["name"] == "ZZ Far Mela"
 

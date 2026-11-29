@@ -264,6 +264,20 @@ def cmd_poster_check(args: argparse.Namespace) -> None:
     _print(posters.self_test())
 
 
+def cmd_poster_invite(args: argparse.Namespace) -> None:
+    """Preview (default) or send the one-time organizer invitations."""
+    from . import posters
+    if args.send:
+        _print(posters.send_invites(args.limit))
+        return
+    cands = posters.invite_candidates(args.limit)
+    out = {**posters.invite_status(), "would_invite": len(cands)}
+    if cands:
+        subject, body = posters.invite_message(cands[0])
+        out["sample_subject"], out["sample_body"] = subject, body
+    _print(out)
+
+
 def cmd_osm_verify(args: argparse.Namespace) -> None:
     from . import osm_verify
     _print(osm_verify.verify_listings(limit_per_vertical=args.limit))
@@ -784,6 +798,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("poster-check", help="Test poster reading end to end with a generated poster"
                    ).set_defaults(func=cmd_poster_check)
+    pi = sub.add_parser("poster-invite", help="Preview (default) or --send the organizer poster invitations")
+    pi.add_argument("--send", action="store_true")
+    pi.add_argument("--limit", type=int, default=20)
+    pi.set_defaults(func=cmd_poster_invite)
     sub.add_parser("llm-check",
                    help="Diagnose the live assistant: prints LLM config + a real ping to the "
                         "provider with the exact failure reason (never prints the key)"

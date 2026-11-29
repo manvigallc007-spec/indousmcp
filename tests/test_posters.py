@@ -723,3 +723,16 @@ def test_kb_text_includes_english_poster_text():
     p = {"title": "Diwali Mela", "kind": "event", "category": "festival", "description": "A fair.",
          "text_orig": "Live DJ - Mehendi - Entry $10", "lang": "en", "state": "NJ"}
     assert "Entry $10" in posters.kb_text(p)
+
+
+def test_qr_code_fb_invite_and_share_target(env):
+    _trust()
+    p = posters.process(OWNER, _png(color=(90, 10, 140)))["post"]
+    r = client.get(f"/post/{p['id']}/qr.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg") and "<svg" in r.text
+    assert "attachment" in client.get(f"/post/{p['id']}/qr.svg?download=1").headers["content-disposition"]
+    assert f"/post/{p['id']}/qr.svg" in client.get(posters.path_for(p)).text
+    assert "Post your poster free" in posters._fb_caption(p)
+    m = client.get("/manifest.webmanifest").json()
+    assert m["share_target"]["action"] == "/post/share" and m["background_color"].startswith("#")
+    assert "/post/share" in client.get("/sw.js").text

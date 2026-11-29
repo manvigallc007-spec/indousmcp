@@ -1551,6 +1551,27 @@ def _local_time(value, state):
     return local(value, state)
 
 
+def _city_point(city: str | None, st: str | None) -> tuple[float, float] | None:
+    """A town's rough centre: the average of our own listings there (no network), else the free
+    geocoder (cached)."""
+    if not city:
+        return None
+    try:
+        from . import db
+        for table in ("restaurants", "temples", "groceries"):
+            r = db.query_one(f"SELECT avg(lat) AS a, avg(lng) AS b FROM {table} WHERE lower(city) = lower(%s) "
+                             "AND (%s::text IS NULL OR state = %s) AND lat IS NOT NULL", (city, st, st))
+            if r and r.get("a") is not None:
+                return float(r["a"]), float(r["b"])
+    except Exception:
+        pass
+    try:
+        from . import geocode
+        return geocode.coords_for(city=city, state=st)
+    except Exception:
+        return None
+
+
 def _events_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
     from .events import queries as eq
     ql = (query or "").lower()
@@ -1562,6 +1583,15 @@ def _events_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
     if city or st:
         rows = eq.get_indian_events(city=city, state=st, limit=40).get("results", [])
         where = f" in {city or st}"
+        if not rows and city:
+            # Nothing in the town itself: widen to nearby (60, then 150 miles) before the whole state,
+            # so "events in Edison NJ" shows NYC/Philly events rather than Texas.
+            pt = _city_point(city, st)
+            for radius in (60, 150):
+                if pt and not rows:
+                    rows = eq.get_indian_events(lat=pt[0], lng=pt[1], radius_miles=radius,
+                                                limit=40).get("results", [])
+                    where = f" within {radius} miles of {city}" if rows else where
         if not rows and city and st:
             rows = eq.get_indian_events(state=st, limit=40).get("results", [])
             where = f" in {st}" if rows else where
@@ -1571,7 +1601,8 @@ def _events_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
     note = ""
     if not rows:
         if where:
-            note = f"I don't see upcoming Indian events{where} yet, so here's what's coming up elsewhere. "
+            note = (f"I don't see upcoming Indian events{where} yet — if you know of one, drop its poster "
+                    f"here and I'll list it. Meanwhile, here's what's coming up elsewhere. ")
         rows = eq.get_indian_events(limit=40).get("results", [])
         where = ""
     if words:
