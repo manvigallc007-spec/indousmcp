@@ -251,3 +251,18 @@ def test_dost_sale_question_shows_promo_posters(env, shop):
     assert not assistant._is_deal_query("house for sale in Edison")
     res = assistant._deals_reply("diwali sale in edison", None, None)
     assert any(c.get("vertical") == "posts" and c["id"] == p["id"] for c in res["cards"])
+
+
+def test_hijacked_website_data_is_hidden():
+    from indo_usa_mcp import spamguard
+    bad = {"name": "ZZ Tadka", "photo_url": "https://imgstock.io/images/LOGO---Vegas88.gif", "rating": 4.9,
+           "rating_count": 954638, "website": "https://zz-hijacked.example.com", "phone": "1"}
+    assert spamguard.compromised(bad)
+    c = spamguard.clean(bad)
+    assert c["photo_url"] is None and c["website"] is None and c["rating"] is None and c["phone"] == "1"
+    ok = {"photo_url": "https://lasvegas-curry.com/las-vegas-store.jpg", "rating_count": 1200}
+    assert not spamguard.compromised(ok) and not spamguard._photo_spammy("https://x.com/timeslot.png")
+    assert not spamguard.site_text_is_spam(None, "Book a time slot for your appointment")
+    from indo_usa_mcp.web import cards
+    html = cards.business_card({**bad, "id": 1, "city": "Edison", "state": "NJ"}, "restaurants")
+    assert "Vegas88" not in html and "zz-hijacked" not in html and "954" not in html

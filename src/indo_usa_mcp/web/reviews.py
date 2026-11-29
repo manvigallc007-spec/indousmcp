@@ -428,9 +428,14 @@ def listing_page(request: Request) -> HTMLResponse:
     except (ValueError, TypeError):
         return _page("Not found", "Unknown listing.", "<h1>Not found</h1>", status=404)
     r = _fetch(v, listing_id)
+    from .. import spamguard as _sg
+    if r:
+        r = _sg.clean(r)
     try:
         from .. import business_profile as _bp
         prof = _bp.get(v, listing_id) or {}
+        if prof:
+            prof = _sg.clean(prof)
         prof_pct = _bp.score(prof)["pct"] if prof else None
     except Exception:
         prof, prof_pct = {}, None

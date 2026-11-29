@@ -270,6 +270,12 @@ def cmd_events_fix_places(args: argparse.Namespace) -> None:
     _print(ep.fill_missing_places(limit=args.limit, geocode_limit=args.geocode))
 
 
+def cmd_clean_spam_sites(args: argparse.Namespace) -> None:
+    """Quarantine listings whose website was hijacked by gambling spam (photo/rating/website)."""
+    from . import spamguard
+    _print(spamguard.quarantine_all(dry_run=args.dry_run))
+
+
 def cmd_poster_invite(args: argparse.Namespace) -> None:
     """Preview (default) or send the one-time organizer invitations."""
     from . import posters
@@ -818,6 +824,9 @@ def build_parser() -> argparse.ArgumentParser:
     fp.add_argument("--limit", type=int, default=5000)
     fp.add_argument("--geocode", type=int, default=300)
     fp.set_defaults(func=cmd_events_fix_places)
+    cs = sub.add_parser("clean-spam-sites", help="Hide scraped photos/ratings/links from hijacked (gambling-spam) websites")
+    cs.add_argument("--dry-run", action="store_true")
+    cs.set_defaults(func=cmd_clean_spam_sites)
     pi = sub.add_parser("poster-invite", help="Preview (default) or --send the organizer poster invitations")
     pi.add_argument("--send", action="store_true")
     pi.add_argument("--limit", type=int, default=20)

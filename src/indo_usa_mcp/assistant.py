@@ -434,8 +434,10 @@ def _attach_photos(cards: list[dict]) -> list[dict]:
 
 def _cards(res: dict) -> list[dict]:
     # Return up to 12; the chat UI shows the top 6 and offers "show more" for the rest.
+    from . import spamguard
     out = []
     for r in (res.get("results") or [])[:12]:
+        r = spamguard.clean(r)
         out.append({
             "vertical": r.get("vertical"),
             "name": r.get("name"),

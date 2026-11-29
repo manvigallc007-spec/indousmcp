@@ -221,6 +221,19 @@ def enrich_vertical(vertical: str, limit: int = 40, max_age_days: int = 90) -> d
             sig, failed = {}, failed + 1
 
         colvals: dict[str, Any] = {}
+        from . import spamguard
+        if sig and (spamguard.site_text_is_spam(sig.get("photo_url"), sig.get("site_description"), sig.get("title"))
+                    or int(sig.get("rating_count") or 0) > spamguard.MAX_LOCAL_REVIEWS):
+            # the website now serves gambling spam: keep the old address aside, show nothing from it
+            cols = verticals._table_columns(table)
+            q = ["rating = NULL", "rating_count = NULL", "web_enriched_at = now()"]
+            if not photos.is_owner_photo(r.get("photo_url")):
+                q.append("photo_url = NULL")
+            if "website_quarantined" in cols:
+                q += ["website_quarantined = website", "website = NULL"]
+            db.execute(f"UPDATE {table} SET {', '.join(q)} WHERE id = %s", (r["id"],))
+            failed += 1
+            continue
         # gap-fill scalars only when currently empty
         for col in ("phone", "email", "menu_url", "price_range"):
             if sig.get(col) and not (r.get(col) or "").strip():

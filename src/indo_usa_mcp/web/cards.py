@@ -79,6 +79,8 @@ def business_card(r: dict, v: str | None = None, *, tr: dict | None = None, rank
     open-now/distance/address and a line of chips in the middle; one primary action (Call) plus icon
     actions on the right (stacked under the body on phones)."""
     from . import images
+    from .. import spamguard
+    r = spamguard.clean(r)
     tr = tr or {}
     v = v or r.get("vertical") or "restaurants"
     href = f"/listing/{v}/{r['id']}"

@@ -111,9 +111,11 @@ def _popular(city: str, state: str) -> str:
     try:
         from .. import hours
         merged: list[dict] = []
-        for v in _BIZ_VERTICALS:
+        from .. import spamguard
+        for v in [x for x in _BIZ_VERTICALS if x != "professionals"]:
             tbl = verticals._table(v)
-            where = "deleted_at IS NULL AND is_active AND name IS NOT NULL"
+            where = ("deleted_at IS NULL AND is_active AND name IS NOT NULL AND "
+                     "(coalesce(community_rating_count, 0) >= 3 OR coalesce(rating_count, 0) BETWEEN 10 AND 20000)")
             params: list = []
             if city and state:
                 where += " AND lower(city) = lower(%s) AND lower(state) = lower(%s)"
@@ -126,7 +128,8 @@ def _popular(city: str, state: str) -> str:
                                   "(coalesce(community_rating, rating, 0) * ln(2 + coalesce(community_rating_count, rating_count, 0))) DESC, "
                                   "(photo_url IS NOT NULL) DESC LIMIT 2", params):
                     r["vertical"] = v
-                    merged.append(r)
+                    if not spamguard.compromised(r):
+                        merged.append(r)
             except Exception:
                 continue
         merged.sort(key=lambda r: (float(r.get("community_rating") or r.get("rating") or 0), bool(r.get("photo_url"))),
@@ -255,7 +258,7 @@ def _events(city: str, state: str) -> str:
             day = dt.strftime("%d") if hasattr(dt, "strftime") else ""
             mon = dt.strftime("%b") if hasattr(dt, "strftime") else ""
             when = dt.strftime("%a · %I:%M %p").replace(" 0", " ") if hasattr(dt, "strftime") else ""
-            loc = ", ".join(x for x in (e.get("venue_name"), e.get("city")) if x)
+            loc = ", ".join(x for x in ((e.get("venue_name") or "").split(",")[0].strip(), e.get("city")) if x)
             post = by_event.get(e["id"])
             eimg = _posters.thumb_src(post) if post and post.get("image_path") else images.event_image(e)
             href = _posters.path_for(post) if post else "/events"
