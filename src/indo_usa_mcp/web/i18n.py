@@ -159,6 +159,10 @@ from .posts_i18n import T as _POSTS_T  # noqa: E402  (posters UI strings live in
 
 _T.update(_POSTS_T)
 
+from .portal_i18n import T as _PORTAL_T  # noqa: E402  (homepage / cards / listing / events strings)
+
+_T.update(_PORTAL_T)
+
 
 def page_lang(request: Request) -> str:
     """Visitor's UI language: the `lang` cookie (set by the chat) first, then Accept-Language, else en."""
@@ -189,6 +193,20 @@ def tr(key: str, *, lang_code: str | None = None) -> str:
     if not entry:
         return key
     return entry.get(lang_code or lang(), entry["en"])
+
+
+def vlabel(v: str, fallback: str = "") -> str:
+    """A category's display name in the current language (falls back to the vertical's own label)."""
+    if f"vl_{v}" in _T:
+        return tr(f"vl_{v}")
+    return fallback or v
+
+
+def vlabel(v: str, fallback: str = "") -> str:
+    """A category's display name in the current language (falls back to the vertical's own label)."""
+    if f"vl_{v}" in _T:
+        return tr(f"vl_{v}")
+    return fallback or v
 
 
 def html_lang() -> str:

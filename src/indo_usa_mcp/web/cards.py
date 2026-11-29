@@ -96,19 +96,19 @@ def business_card(r: dict, v: str | None = None, *, tr: dict | None = None, rank
     if r.get("is_featured"):
         badges += f"<span class='pill pill-warn'>{icon('star', 12)}{_esc(tr.get('featured', 'Featured'))}</span>"
     if r.get("is_claimed"):
-        badges += f"<span class='pill pill-info'>{icon('badge-check', 12)}{_esc(tr.get('owner_verified', 'Verified'))}</span>"
+        badges += f"<span class='pill pill-info'>{icon('badge-check', 12)}{_esc(tr.get('owner_verified') or i18n.tr('c_verified'))}</span>"
     if has_deal:
-        badges += f"<span class='pill pill-deal'>{icon('ticket', 12)}Deal</span>"
+        badges += f"<span class='pill pill-deal'>{icon('ticket', 12)}{_esc(i18n.tr('c_deal'))}</span>"
     if r.get("profile_complete") or (r.get("profile_completed_at") and r.get("is_claimed")):
-        badges += f"<span class='pill pill-ok'>{icon('check', 12)}Complete profile</span>"
+        badges += f"<span class='pill pill-ok'>{icon('check', 12)}{_esc(i18n.tr('c_complete'))}</span>"
 
     meta = []
     if show_vertical:
-        meta.append(f"<span class='vtag'>{_esc(verticals.VERTICALS.get(v, {}).get('label', v))}</span>")
+        meta.append(f"<span class='vtag'>{_esc(i18n.vlabel(v, verticals.VERTICALS.get(v, {}).get('label', v)))}</span>")
     if r.get("open_now") is True:
-        meta.append(f"<span class='opennow'>{icon('clock', 13)} Open now</span>")
+        meta.append(f"<span class='opennow'>{icon('clock', 13)} {_esc(i18n.tr('c_open'))}</span>")
     elif r.get("open_now") is False:
-        meta.append(f"<span class='closednow'>{icon('clock', 13)} Closed now</span>")
+        meta.append(f"<span class='closednow'>{icon('clock', 13)} {_esc(i18n.tr('c_closed'))}</span>")
     if r.get("distance_miles") is not None:
         meta.append(f"<span>{icon('navigation', 13)} {float(r['distance_miles']):.1f} mi</span>")
 
@@ -118,15 +118,17 @@ def business_card(r: dict, v: str | None = None, *, tr: dict | None = None, rank
         directions = "https://www.google.com/maps/search/?api=1&query=" + quote(f"{r.get('name') or ''} {addr}")
     else:
         directions = ""
-    primary = (f"<a class='bc-call' href='tel:{_esc(r['phone'])}'>{icon('phone', 16)}<span>Call</span></a>"
-               if r.get("phone") else f"<a class='bc-call bc-view' href='{href}'>{icon('arrow-right', 16)}<span>View details</span></a>")
+    t_dir, t_web = _esc(i18n.tr("c_directions")), _esc(i18n.tr("c_website"))
+    primary = (f"<a class='bc-call' href='tel:{_esc(r['phone'])}'>{icon('phone', 16)}<span>{_esc(i18n.tr('c_call'))}</span></a>"
+               if r.get("phone") else f"<a class='bc-call bc-view' href='{href}'>{icon('arrow-right', 16)}"
+                                      f"<span>{_esc(i18n.tr('c_view'))}</span></a>")
     icons_ = ""
     if directions:
-        icons_ += (f"<a class='qa qa-ic' href='{_esc(directions)}' target='_blank' rel='noopener' title='Directions' "
-                   f"aria-label='Directions'>{icon('navigation', 16)}<span>Directions</span></a>")
+        icons_ += (f"<a class='qa qa-ic' href='{_esc(directions)}' target='_blank' rel='noopener' title='{t_dir}' "
+                   f"aria-label='{t_dir}'>{icon('navigation', 16)}<span>{t_dir}</span></a>")
     if r.get("website"):
-        icons_ += (f"<a class='qa qa-ic' href='{_esc(r['website'])}' target='_blank' rel='nofollow noopener' title='Website' "
-                   f"aria-label='Website'>{icon('external', 16)}<span>Website</span></a>")
+        icons_ += (f"<a class='qa qa-ic' href='{_esc(r['website'])}' target='_blank' rel='nofollow noopener' title='{t_web}' "
+                   f"aria-label='{t_web}'>{icon('external', 16)}<span>{t_web}</span></a>")
     icons_ += save_button(v, int(r["id"]), saved=saved, email=email, back=back or href)
 
     feats = tagsmod.for_display(r.get("tags"), limit=3) if r.get("tags") else []

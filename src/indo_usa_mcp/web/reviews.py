@@ -123,16 +123,16 @@ def _profile_html(v: str, prof: dict) -> str:
                 continue
             label = _re.sub(r"[A-Za-z]{2}", lambda x: _DAY_NAMES.get(x.group(0), x.group(0)), m.group(1)).replace("-", "–")
             t = m.group(2).strip()
-            rows.append(f"<div><b>{html.escape(label)}</b> {html.escape('Closed' if t == 'off' else t.replace('-', '–'))}</div>")
-        out.append("<h2 style='margin-top:22px'>Hours</h2><div class='hoursg'>" + "".join(rows) + "</div>")
+            rows.append(f"<div><b>{html.escape(label)}</b> {html.escape(i18n.tr('l_closed_day') if t == 'off' else t.replace('-', '–'))}</div>")
+        out.append(f"<h2 style='margin-top:22px'>{html.escape(i18n.tr('l_hours'))}</h2><div class='hoursg'>" + "".join(rows) + "</div>")
     items = prof.get("menu_items") or []
     if items or prof.get("menu_url"):
         lis = "".join(f"<div class='mi'><span>{html.escape(i.get('name') or '')}"
                       + (f"<small>{html.escape(i['note'])}</small>" if i.get("note") else "")
                       + f"</span><b>{html.escape(i.get('price') or '')}</b></div>" for i in items[:24])
-        more = (f"<p><a href='{html.escape(prof['menu_url'])}' rel='nofollow noopener' target='_blank'>Full menu →</a></p>"
+        more = (f"<p><a href='{html.escape(prof['menu_url'])}' rel='nofollow noopener' target='_blank'>{html.escape(i18n.tr('l_full_menu'))}</a></p>"
                 if prof.get("menu_url") else "")
-        out.append("<h2 style='margin-top:22px'>Menu &amp; services</h2>" + (f"<div class='menu'>{lis}</div>" if lis else "") + more)
+        out.append(f"<h2 style='margin-top:22px'>{html.escape(i18n.tr('l_menu'))}</h2>" + (f"<div class='menu'>{lis}</div>" if lis else "") + more)
     chips = []
     pays = {"cash": "Cash", "card": "Cards", "zelle": "Zelle", "venmo": "Venmo", "paypal": "PayPal", "upi": "UPI"}
     for p in prof.get("payment_methods") or []:
@@ -147,7 +147,7 @@ def _profile_html(v: str, prof: dict) -> str:
     links = [f"<a href='{html.escape(u)}' rel='nofollow noopener' target='_blank'>{html.escape(k.title())}</a>"
              for k, u in soc.items() if u and k in ("instagram", "facebook", "youtube")]
     if links:
-        out.append("<p class='lmeta'>Follow: " + " · ".join(links) + "</p>")
+        out.append(f"<p class='lmeta'>{html.escape(i18n.tr('l_follow'))} " + " · ".join(links) + "</p>")
     return "".join(out)
 
 
@@ -369,7 +369,8 @@ def _similar_html(v: str, r: dict) -> str:
         return ""
     _hours.annotate(rows)
     where = r.get("city") or r.get("state") or ""
-    return (f"<section class='lp-sec lp-similar'><h2>Similar {html.escape(_label(v).lower())} near {html.escape(where)}</h2>"
+    _what = _label(v).lower() if i18n.lang() == "en" else i18n.vlabel(v, _label(v))
+    return (f"<section class='lp-sec lp-similar'><h2>{html.escape(i18n.tr('l_similar').format(what=_what, where=where))}</h2>"
             + _cards.cards_grid(rows, v) + "</section>")
 
 
@@ -509,7 +510,7 @@ def listing_page(request: Request) -> HTMLResponse:
     contact = "<div class='lp-card lp-contact'>"
     if r.get("phone"):
         contact += (f"<a class='lp-btn lp-primary trk' data-k='call' href='tel:{html.escape(r['phone'])}'>{_ic('phone', 17)}"
-                    f"<span>Call {html.escape(_pretty_phone(r['phone']))}</span></a>")
+                    f"<span>{html.escape(i18n.tr('l_call').format(phone=_pretty_phone(r['phone'])))}</span></a>")
     if wa:
         contact += (f"<a class='lp-btn lp-wa trk' data-k='call' href='https://wa.me/{wa}' target='_blank' rel='noopener'>"
                     f"{_ic('message', 17)}<span>WhatsApp</span></a>")
@@ -519,15 +520,15 @@ def listing_page(request: Request) -> HTMLResponse:
     if r.get("website"):
         contact += (f"<a class='lp-btn trk' data-k='website' href='{html.escape(r['website'])}' rel='nofollow' target='_blank'>"
                     f"{_ic('external', 17)}<span>Website</span></a>")
-    contact += f"<a class='lp-btn' href='#message'>{_ic('mail', 17)}<span>Message the business</span></a>"
+    contact += f"<a class='lp-btn' href='#message'>{_ic('mail', 17)}<span>{html.escape(i18n.tr('l_message'))}</span></a>"
     contact += f"<div class='lp-row'>{actions_save(v, listing_id, request)}{share_html(f'/listing/{v}/{listing_id}', r['name'] + ' on ' + settings.platform_name)}</div>"
     if addr:
         contact += f"<p class='lp-addr'>{_ic('map-pin', 15)} {html.escape(addr)}</p>"
     contact += "</div>"
     claim = ("" if r.get("is_claimed") else
-             f"<div class='lp-card lp-claim'><b>{_ic('shield-check', 16)} Is this your business?</b>"
-             "<p class='muted'>Claim it free to update hours, photos and menu, reply to reviews and get customer messages.</p>"
-             f"<a class='btn btn-primary' href='/claim/start/{v}/{listing_id}'>Claim this listing</a></div>")
+             f"<div class='lp-card lp-claim'><b>{_ic('shield-check', 16)} {html.escape(i18n.tr('l_claim_q'))}</b>"
+             f"<p class='muted'>{html.escape(i18n.tr('l_claim_sub'))}</p>"
+             f"<a class='btn btn-primary' href='/claim/start/{v}/{listing_id}'>{html.escape(i18n.tr('l_claim_btn'))}</a></div>")
     side = (contact
             + "<div class='lp-card lp-map'>" + mapview.render([r | {"vertical": v}], v, title=f"Map of {r['name']}",
                                                           height=220, collapsed=False) + "</div>"
@@ -535,7 +536,7 @@ def listing_page(request: Request) -> HTMLResponse:
     main = (
         _offers_html(v, listing_id)
         + photos_mod.gallery_html(v, listing_id, r["name"])
-        + "<section class='lp-sec'><h2>About</h2>"
+        + f"<section class='lp-sec'><h2>{html.escape(i18n.tr('l_about'))}</h2>"
         + (f"<p>{html.escape(ai.get('description') or r.get('description') or '')}</p>"
            if (ai.get("description") or r.get("description")) else "")
         + (f"<p class='langs'>{_ic('globe', 15)} {html.escape(tr['speaks'])}: {html.escape(', '.join(r['languages']))}</p>"
@@ -556,7 +557,7 @@ def listing_page(request: Request) -> HTMLResponse:
         bar += f"<a class='trk' data-k='call' href='https://wa.me/{wa}' target='_blank' rel='noopener'>{_ic('message', 18)}<span>WhatsApp</span></a>"
     if directions:
         bar += f"<a class='trk' data-k='directions' href='{directions}' target='_blank' rel='noopener'>{_ic('navigation', 18)}<span>Directions</span></a>"
-    bar += f"<a href='#message'>{_ic('mail', 18)}<span>Message</span></a></nav>"
+    bar += f"<a href='#message'>{_ic('mail', 18)}<span>{html.escape(i18n.tr('l_msg_short'))}</span></a></nav>"
     body = (
         _CSS.replace('<style>', '<style>' + photos_mod.CSS + _LP_CSS)
         + f"<nav class='crumbs'><a href='/browse'>{html.escape(tr['browse'])}</a> › "
@@ -568,7 +569,7 @@ def listing_page(request: Request) -> HTMLResponse:
         + f"<span class='vtag'>{_cic(v, 13)} {html.escape(label)}</span>"
         + f"<h1>{html.escape(r['name'])}</h1>"
         + "<div class='lp-meta'>"
-        + (_cards.rating_html(r, tr) if (r.get('community_rating') or r.get('rating')) else "<span class='muted'>No ratings yet</span>")
+        + (_cards.rating_html(r, tr) if (r.get('community_rating') or r.get('rating')) else f"<span class='muted'>{html.escape(i18n.tr('l_no_ratings'))}</span>")
         + status + (f"<span class='muted'>{_ic('map-pin', 14)} {html.escape(loc)}</span>" if loc else "") + "</div>"
         + (f"<div class='bc-badges'>{badges}</div>" if badges else "")
         + "</div></section>"

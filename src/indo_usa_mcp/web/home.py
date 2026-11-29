@@ -63,17 +63,18 @@ def _section(title: str, ic: str, more_href: str, more_label: str, inner: str, s
 def _hero(city: str, state: str) -> str:
     chips = "".join(f"<a class='pop' href='/find?q={_esc(q)}'>{_esc(lbl)}</a>" for lbl, q in _POPULAR)
     where = f"{city}, {state}" if city else ""
-    loc_line = (f"<p class='hero-loc'>{icon('map-pin', 14)} Showing <b>{_esc(where)}</b> · "
-                f"<a href='/loc?clear=1&next=/'>{_esc(i18n.tr('change_city'))}</a></p>" if city else
-                f"<p class='hero-loc'>{icon('map-pin', 14)} Type a city in the search box, or use "
-                f"<b>{_esc(i18n.tr('near_me'))}</b>.</p>")
+    t = i18n.tr
+    loc_line = (f"<p class='hero-loc'>{icon('map-pin', 14)} {_esc(t('h_showing'))} <b>{_esc(where)}</b> · "
+                f"<a href='/loc?clear=1&next=/'>{_esc(t('change_city'))}</a></p>" if city else
+                f"<p class='hero-loc'>{icon('map-pin', 14)} "
+                + _esc(t('h_type_city')).replace('{near}', f"<b>{_esc(t('near_me'))}</b>") + "</p>")
+    h1 = _esc(t("h_hero_in").format(city=city)) if city else _esc(t("h_hero_near"))
     return (
         "<section class='hero'><div class='hero-in'>"
-        f"<h1>Find trusted Indian businesses, temples &amp; events{(' in ' + _esc(city)) if city else ' near you'}</h1>"
-        "<p class='hero-sub'>Restaurants, groceries, temples, doctors, salons, classes, events and deals for the "
-        "Indian community across the USA — reviewed by the community, verified by owners.</p>"
+        f"<h1>{h1}</h1>"
+        f"<p class='hero-sub'>{_esc(t('h_hero_sub'))}</p>"
         f"<div class='hero-search'>{shell.search_form('', where)}</div>"
-        f"<div class='pops'><span class='muted'>Popular:</span>{chips}</div>"
+        f"<div class='pops'><span class='muted'>{_esc(t('h_popular'))}</span>{chips}</div>"
         f"{loc_line}</div></section>")
 
 
@@ -88,8 +89,8 @@ def _categories() -> str:
         n = counts.get(v, 0)
         href = "/events" if v == "events" else f"/browse/{v}"
         cells += (f"<a class='icat' href='{href}' style='--c:var(--cat-{v})'><span class='icat-ic'>{cat_icon(v, 26)}</span>"
-                  f"<b>{_esc(cfg['label'])}</b><span class='icat-n'>{n:,}</span></a>")
-    return (f"<section class='sec cats'><div class='sec-h'><div><h2>{icon('layout', 20)}Browse by category</h2></div>"
+                  f"<b>{_esc(i18n.vlabel(v, cfg['label']))}</b><span class='icat-n'>{n:,}</span></a>")
+    return (f"<section class='sec cats'><div class='sec-h'><div><h2>{icon('layout', 20)}{_esc(i18n.tr('h_browse_cat'))}</h2></div>"
             f"<a href='/browse'>{_esc(i18n.tr('nav_all_categories'))} {icon('arrow-right', 14)}</a></div>"
             f"<div class='icatgrid'>{cells}</div></section>")
 
@@ -97,10 +98,11 @@ def _categories() -> str:
 def _trust() -> str:
     c = _counts()
     biz = sum(v for k, v in c.items() if k != "events")
-    items = ((icon("building", 22), f"{biz:,}+ listings", "Indian businesses &amp; temples"),
-             (icon("badge-check", 22), "Verified owners", "look for the badge"),
-             (icon("star", 22), "Real reviews", "from the community"),
-             (icon("globe", 22), "3 languages", "English · हिंदी · తెలుగు"))
+    t = i18n.tr
+    items = ((icon("building", 22), _esc(t("t_listings").format(n=f"{biz:,}")), _esc(t("t_listings_sub"))),
+             (icon("badge-check", 22), _esc(t("t_verified")), _esc(t("t_verified_sub"))),
+             (icon("star", 22), _esc(t("t_reviews")), _esc(t("t_reviews_sub"))),
+             (icon("globe", 22), _esc(t("t_langs")), "English · हिंदी · తెలుగు"))
     return ("<section class='trust'>" + "".join(
         f"<div><span class='tr-ic'>{ic}</span><span><b>{b}</b><span>{t}</span></span></div>" for ic, b, t in items)
         + "</section>")
@@ -140,8 +142,8 @@ def _popular(city: str, state: str) -> str:
         hours.annotate(rows)
         inner = cards.cards_grid(rows, None, show_vertical=True, back="/") if rows else ""
         where = city or state
-        return _section(f"Top-rated {('in ' + _esc(where)) if where else 'across the USA'}", "star", "/browse",
-                        "Browse all", f"<div class='two2'>{inner}</div>" if inner else "")
+        return _section(_esc(i18n.tr("h_top_in").format(where=where)) if where else _esc(i18n.tr("h_top_usa")),
+                        "star", "/browse", _esc(i18n.tr("h_browse_all")), f"<div class='two2'>{inner}</div>" if inner else "")
     except Exception:
         return ""
 
@@ -150,11 +152,11 @@ def _ask_dost() -> str:
     qs = ("Best biryani near me", "Telugu-speaking dentist in Dallas", "Diwali events this weekend",
           "Indian grocery open now", "Immigration lawyer for H-1B")
     chips = "".join(f"<a class='pop' href='/chat?q={_esc(q)}'>{_esc(q)}</a>" for q in qs)
-    return (f"<section class='sec askband'><div><h2>{icon('message', 20)}Not sure where to start? Ask {_esc(settings.assistant_name)}</h2>"
-            "<p class='muted'>Our assistant answers in English, हिंदी or తెలుగు — by text or voice — from verified listings, "
-            "events and community knowledge.</p>"
+    name = _esc(settings.assistant_name)
+    return (f"<section class='sec askband'><div><h2>{icon('message', 20)}{_esc(i18n.tr('h_ask_title')).format(name=name)}</h2>"
+            f"<p class='muted'>{_esc(i18n.tr('h_ask_sub'))}</p>"
             f"<div class='pops' style='justify-content:flex-start'>{chips}</div></div>"
-            f"<a class='btn btn-primary' href='/chat'>{icon('message', 16)}Ask {_esc(settings.assistant_name)}</a></section>")
+            f"<a class='btn btn-primary' href='/chat'>{icon('message', 16)}{_esc(i18n.tr('h_ask_btn')).format(name=name)}</a></section>")
 
 
 def _categories_photo() -> str:
@@ -170,10 +172,10 @@ def _categories_photo() -> str:
         if img:
             cells += (f"<a class='cat cat-photo' href='{href}' style='--c:var(--cat-{v})'>"
                       f"<img src='{img}' alt='' loading='lazy'><span class='cat-shade'></span>"
-                      f"<span class='cat-txt'><b>{_esc(cfg['label'])}</b><span class='cat-n'>{n:,} listings</span></span></a>")
+                      f"<span class='cat-txt'><b>{_esc(i18n.vlabel(v, cfg['label']))}</b><span class='cat-n'>{n:,} listings</span></span></a>")
         else:
             cells += (f"<a class='cat' href='{href}' style='--c:var(--cat-{v})'><span class='cat-ic'>{cat_icon(v, 24)}</span>"
-                      f"<b>{_esc(cfg['label'])}</b><span class='cat-n'>{n:,}</span></a>")
+                      f"<b>{_esc(i18n.vlabel(v, cfg['label']))}</b><span class='cat-n'>{n:,}</span></a>")
     cells += (f"<a class='cat cat-all' href='/browse'><span class='cat-ic'>{icon('layout', 24)}</span>"
               f"<b>{_esc(i18n.tr('nav_all_categories'))}</b><span class='cat-n'>{len(verticals.VERTICALS)} categories</span></a>")
     return f"<section class='sec cats'><div class='catgrid2'>{cells}</div></section>"
@@ -204,13 +206,13 @@ def _deals(city: str, state: str) -> str:
                 inner += (f"<a class='dcard' href='{_esc(o['url'])}' target='_blank' rel='noopener'>"
                           f"<span class='dc-media'>{img}</span><span class='dc-body'><span class='pill pill-deal'>"
                           f"{icon('ticket', 12)}DealsBanana</span><b>{_esc(o.get('title'))}</b><span class='dc-meta'>{meta}</span>"
-                          f"<span class='dc-cta'>Claim on DealsBanana {icon('external', 13)}</span></span></a>")
+                          f"<span class='dc-cta'>{_esc(i18n.tr('d_claim_db'))} {icon('external', 13)}</span></span></a>")
             else:
                 href = o.get("url") or f"/listing/{o.get('vertical')}/{o.get('listing_id')}"
                 inner += (f"<a class='dcard' href='{_esc(href)}'>"
-                          f"<span class='dc-media'>{img}</span><span class='dc-body'><span class='pill pill-brand'>{icon('tag', 12)}Offer</span>"
+                          f"<span class='dc-media'>{img}</span><span class='dc-body'><span class='pill pill-brand'>{icon('tag', 12)}{_esc(i18n.tr('d_offer'))}</span>"
                           f"<b>{_esc(o.get('title'))}</b><span class='dc-meta'>{meta}</span></span></a>")
-        return _section("Deals &amp; offers", "ticket", "/deals", "All deals", f"<div class='dgrid'>{inner}</div>" if inner else "", sub)
+        return _section(_esc(i18n.tr("h_deals")), "ticket", "/deals", _esc(i18n.tr("h_all_deals")), f"<div class='dgrid'>{inner}</div>" if inner else "", sub)
     except Exception:
         return ""
 
@@ -268,7 +270,7 @@ def _events(city: str, state: str) -> str:
             inner += (f"<a class='ecard' href='{_esc(href)}'>{media}"
                       f"<span class='e-body'><b>{_esc(e.get('name') or 'Event')}</b>"
                       f"<span class='muted'>{_esc(when)}{' · ' if when and loc else ''}{_esc(loc)}</span></span></a>")
-        return _section("Events this week", "calendar", "/events", "All events", f"<div class='egrid'>{inner}</div>" if inner else "")
+        return _section(_esc(i18n.tr("h_events_week")), "calendar", "/events", _esc(i18n.tr("h_all_events")), f"<div class='egrid'>{inner}</div>" if inner else "")
     except Exception:
         return ""
 
@@ -279,9 +281,8 @@ def _posters_row(city: str, state: str) -> str:
         rows = _pw.nearby_posters(city, state, limit=8)
         if not rows:
             return ""
-        return _section("New community posters", "calendar", "/board", "Community board",
-                         _pw.poster_tiles(rows, row=True),
-                         "Events, classes, promotions and notices people posted this week")
+        return _section(_esc(i18n.tr("h_posters")), "calendar", "/board", _esc(i18n.tr("h_board")),
+                         _pw.poster_tiles(rows, row=True), _esc(i18n.tr("h_posters_sub")))
     except Exception:
         return ""
 
@@ -301,7 +302,7 @@ def _news() -> str:
             when = n["published_at"].strftime("%b %d") if hasattr(n.get("published_at"), "strftime") else ""
             inner += (f"<a class='ncard' href='{_esc(n['url'])}' target='_blank' rel='noopener nofollow'>"
                       f"<b>{_esc(n['title'])}</b><span class='muted'>{_esc(n.get('source'))}{' · ' + when if when else ''}</span></a>")
-        return _section("News for Indians in the USA", "newspaper", "/articles", "All news", f"<div class='ngrid'>{inner}</div>" if inner else "")
+        return _section(_esc(i18n.tr("h_news")), "newspaper", "/articles", _esc(i18n.tr("h_all_news")), f"<div class='ngrid'>{inner}</div>" if inner else "")
     except Exception:
         return ""
 
@@ -349,12 +350,11 @@ def _today_and_movies() -> str:
 def _owner_banner() -> str:
     return (
         "<section class='sec obanner'><div>"
-        f"<span class='pill pill-ok'>{icon('badge-check', 12)}Free</span>"
-        "<h2>Own an Indian business? Get found.</h2>"
-        "<p>Claim or add your listing in two minutes. Appear in search, on the map, in Dost's answers and "
-        "in AI assistants — with your photos, hours, deals and reviews.</p>"
+        f"<span class='pill pill-ok'>{icon('badge-check', 12)}{_esc(i18n.tr('ob_free'))}</span>"
+        f"<h2>{_esc(i18n.tr('ob_title'))}</h2>"
+        f"<p>{_esc(i18n.tr('ob_sub'))}</p>"
         f"<a class='btn btn-primary' href='/add-business'>{icon('plus', 16)}{_esc(i18n.tr('nav_add_business'))}</a> "
-        f"<a class='btn btn-ghost' href='/for-business'>How it works</a>"
+        f"<a class='btn btn-ghost' href='/for-business'>{_esc(i18n.tr('ob_how'))}</a>"
         "</div><div class='ob-stats'>"
         + "".join(f"<div><b>{n}</b><span>{lbl}</span></div>" for n, lbl in _stats()) +
         "</div></section>")

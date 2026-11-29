@@ -1071,7 +1071,7 @@ def _events_by_city(limit: int = 40) -> str:
     links = " · ".join(f"<a href='/browse/events/{html.escape(_slug(r['state']))}/{html.escape(_slug(r['city']))}'>"
                        f"{html.escape(r['city'])}, {html.escape(r['state'])}</a> <span class='muted'>({r['n']})</span>"
                        for r in rows)
-    return f"<h2 style='margin-top:28px'>Events by city</h2><p style='line-height:2'>{links}</p>"
+    return f"<h2 style='margin-top:28px'>{html.escape(i18n.tr('e_by_city'))}</h2><p style='line-height:2'>{links}</p>"
 
 
 def events_page(request: Request) -> HTMLResponse:
@@ -1094,8 +1094,8 @@ def events_page(request: Request) -> HTMLResponse:
         days = {sat - _d.timedelta(days=1), sat, sat + _d.timedelta(days=1)}
         rows = [r for r in rows if hasattr(r.get("start_at"), "date")
                 and _local(r["start_at"], r.get("state")).date() in days]
-    where = ", ".join(x for x in (city, (state.upper() if state else None)) if x) or "the USA"
-    h1 = f"Upcoming Indian events in {where}"
+    where = ", ".join(x for x in (city, (state.upper() if state else None)) if x) or i18n.tr("e_the_usa")
+    h1 = i18n.tr("e_title").format(where=where)
     # Filter (?state=/?city=/?category=/?when=) variants always canonicalize to the base URL -- same
     # facet-navigation pattern as browse_city -- so query-string variants never compete with it.
     canon = f"{_base()}/events"
@@ -1112,19 +1112,20 @@ def events_page(request: Request) -> HTMLResponse:
         else:
             on = q.get("category") == (category or "") and not when
         return f"<a class='evchip{' on' if on else ''}' href='/events{('?' + qs) if qs else ''}'>{html.escape(label)}</a>"
-    chips = ("<div class='evchips'>" + chip("All", category="", when="") + chip("This weekend", when="weekend")
-             + chip("Puja & religious", category="puja") + chip("Garba & dandiya", category="garba")
-             + chip("Festivals", category="festival") + chip("Concerts", category="concert")
-             + chip("Workshops & classes", category="workshop") + chip("Dance", category="dance") + "</div>")
+    t = i18n.tr
+    chips = ("<div class='evchips'>" + chip(t("e_all"), category="", when="") + chip(t("e_weekend"), when="weekend")
+             + chip(t("e_puja"), category="puja") + chip(t("e_garba"), category="garba")
+             + chip(t("e_festivals"), category="festival") + chip(t("e_concerts"), category="concert")
+             + chip(t("e_workshops"), category="workshop") + chip(t("e_dance"), category="dance") + "</div>")
     head = (f"<nav class='crumbs'><a href='/'>Home</a> › Events</nav>"
             f"<div class='evhead'><div><h1>{html.escape(h1)}</h1>"
-            f"<p class='muted'>Festivals, pujas, garba, concerts, classes and community gatherings — "
-            f"<a href='/chat'>ask {html.escape(settings.assistant_name)}</a> what's on near you.</p></div>"
-            "<div><a class='btn btn-primary' href='/post'>Post your event poster — free</a> "
-            "<a class='btn btn-ghost' href='/board'>Community board</a></div></div>" + chips)
+            f"<p class='muted'>{html.escape(t('e_sub'))} "
+            f"<a href='/chat'>{html.escape(t('e_ask').format(name=settings.assistant_name))}</a></p></div>"
+            f"<div><a class='btn btn-primary' href='/post'>{html.escape(t('e_post'))}</a> "
+            f"<a class='btn btn-ghost' href='/board'>{html.escape(t('h_board'))}</a></div></div>" + chips)
     if not rows:
-        body = (EV_CSS + head + "<div class='evempty'><b>No events match yet.</b><p class='muted'>Try another filter, "
-                "or post a poster for an event you know about — it's up in a minute.</p></div>" + _events_by_city())
+        body = (EV_CSS + head + f"<div class='evempty'><b>{html.escape(t('e_none'))}</b>"
+                f"<p class='muted'>{html.escape(t('e_none_sub'))}</p></div>" + _events_by_city())
         return _page(f"{h1} · {settings.platform_name}", "Upcoming Indian-American festivals and events.",
                      body, canonical=canon)
 
@@ -1165,7 +1166,7 @@ def events_page(request: Request) -> HTMLResponse:
                  f"<span class='ev-meta'>{(html.escape(time_s) + ' · ') if time_s else ''}{html.escape(place)}</span>"
                  + (f"<span class='ev-desc'>{html.escape(desc[:150])}{'…' if len(desc) > 150 else ''}</span>" if desc else "")
                  + (f"<span class='ev-cat'>{html.escape(cat)}</span>" if cat else "")
-                 + ("<span class='ev-poster'>Poster</span>" if post else "")
+                 + (f"<span class='ev-poster'>{html.escape(i18n.tr('e_poster'))}</span>" if post else "")
                  + "</span>")
         tag = "a" if href else "div"
         attr = (f" href='{html.escape(href)}'" + ("" if post else " rel='nofollow noopener' target='_blank'")) if href else ""
@@ -1186,7 +1187,7 @@ def events_page(request: Request) -> HTMLResponse:
     days_html = "".join(f"<h2 class='evday'>{html.escape(k)}</h2><div class='evlist'>{''.join(groups[k])}</div>"
                         for k in order)
     jsonld = json.dumps({"@context": "https://schema.org", "@graph": graph})
-    body = (EV_CSS + head + f"<p class='muted'>{len(rows)} upcoming</p>" + days_html + _events_by_city())
+    body = (EV_CSS + head + f"<p class='muted'>{html.escape(i18n.tr('e_upcoming').format(n=len(rows)))}</p>" + days_html + _events_by_city())
     return _page(f"{h1} · {settings.platform_name}",
                  f"Upcoming Indian-American festivals & events in {where} — dates, venues, details.",
                  body, jsonld=jsonld, canonical=canon)

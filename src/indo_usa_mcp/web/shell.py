@@ -192,9 +192,9 @@ def _cat_menu() -> str:
             continue
         href = "/events" if v == "events" else f"/browse/{v}"
         cells += (f"<a href='{href}' style='--c:var(--cat-{v})'><span class='mm-ic'>"
-                  f"{icon(_CAT_ICON_NAME.get(v, 'tag'), 20)}</span>{_esc(cfg['label'])}</a>")
+                  f"{icon(_CAT_ICON_NAME.get(v, 'tag'), 20)}</span>{_esc(i18n.vlabel(v, cfg['label']))}</a>")
     rest = [v for v in verticals.VERTICALS if v not in TOP_CATEGORIES]
-    more = "".join(f"<a href='/browse/{v}'>{_esc(verticals.VERTICALS[v]['label'])}</a>" for v in rest)
+    more = "".join(f"<a href='/browse/{v}'>{_esc(i18n.vlabel(v, verticals.VERTICALS[v]['label']))}</a>" for v in rest)
     more += "<a href='/movies'>Movies</a><a href='/employers'>H-1B employers</a>"
     return (f"<div class='mega'><div class='mega-grid'>{cells}</div>"
             f"<div class='mega-rest'><span class='mega-l'>{_esc(i18n.tr('nav_more'))}</span>{more}"
@@ -310,7 +310,7 @@ def header_html(active: str = "", *, search: bool = True, compact: bool = False,
 # ------------------------------------------------------------------------------- footer
 def footer_html() -> str:
     plat = _esc(settings.platform_name)
-    cats = "".join(f"<a href='/browse/{v}'>{_esc(verticals.VERTICALS[v]['label'])}</a>"
+    cats = "".join(f"<a href='/browse/{v}'>{_esc(i18n.vlabel(v, verticals.VERTICALS[v]['label']))}</a>"
                    for v in TOP_CATEGORIES if v in verticals.VERTICALS and v != "events")
     cats += f"<a href='/browse'>{_esc(i18n.tr('nav_all_categories'))}</a>"
     comm = "".join(f"<a href='{h}'>{_esc(i18n.tr(k))}</a>" for h, _i, k in
