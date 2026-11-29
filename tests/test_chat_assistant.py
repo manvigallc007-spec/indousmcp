@@ -120,18 +120,18 @@ def test_chat_page_renders():
     assert r.status_code == 200 and "chat/api" in r.text   # follows the redirect to /
 
 
-def test_home_is_chatbot_directory_secondary():
+def test_chat_page_is_chat_only_with_the_directory_linked():
     c = TestClient(app, follow_redirects=False)
-    home = c.get("/")
-    assert home.status_code == 200 and "chat/api" in home.text   # homepage IS the chatbot
-    assert "href='/explore'" in home.text and "/browse" in home.text   # the directory is linked (secondary)
+    home = c.get("/chat")
+    assert home.status_code == 200 and "chat/api" in home.text   # /chat IS the chatbot
+    assert "href='/'" in home.text and "/browse" in home.text    # the directory (home) is linked
     assert 'class="cstrips"' not in home.text                    # chat only: browsing lives on /explore
     assert home.text.count("class='qbtn") >= 30 and "class='qtab'" in home.text   # question library
     assert 'id="convo"' in home.text and 'id="mic"' in home.text                  # voice in the composer
     assert "class='hdr-row2" not in home.text and "<nav class='tabbar" not in home.text   # no menu row / tab bar
     r = c.get("/chat?q=dosa")
-    assert r.status_code == 301 and r.headers["location"] == "/?q=dosa"   # old links + deep links kept
-    assert c.get("/explore").status_code == 200
+    assert r.status_code == 200 and "chat/api" in r.text                  # deep links open the chat
+    assert c.get("/explore").status_code == 301
 
 
 def test_chat_page_is_dost_branded_with_meaning_and_jsonld():

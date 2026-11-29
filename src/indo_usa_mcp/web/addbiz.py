@@ -190,6 +190,30 @@ def _fld(label: str, key: str, cand: dict, ph: str = "") -> str:
     return (f"<label>{esc(label)}</label><input name='{key}' value='{esc(cand.get(key) or '')}' placeholder='{esc(ph)}'>")
 
 
+def _dup_warning(name: str, city: str, state: str, phone: str | None, website: str | None) -> tuple[str, str]:
+    """If this business already looks listed: a banner offering to claim it instead, plus a required
+    'it's a different business' checkbox for the form. ('', '') when nothing matches."""
+    try:
+        from .. import business_link
+        d = business_link.find_existing(name, city, state, phone, website)
+    except Exception:
+        d = None
+    if not d:
+        return "", ""
+    where = ", ".join(x for x in (d.get("city"), d.get("state")) if x)
+    why = {"phone": "the same phone number", "website": "the same website"}.get(d.get("why"), "the same name in the same city")
+    banner = (f"<div class='banner' style='border-left:4px solid var(--brand)'>⚠️ <b>This looks like "
+              f"{esc(d['name'])}{(' · ' + esc(where)) if where else ''}</b>, which is already listed ({why}). "
+              "If it's yours, claim it instead — you keep its reviews and history, and avoid a duplicate. "
+              f"<p style='margin:8px 0 0'><a class='btn btn-primary' href='/claim/start/{esc(d['vertical'])}/{int(d['id'])}'>"
+              f"Claim {esc(d['name'])}</a> <a class='btn btn-ghost' href='/listing/{esc(d['vertical'])}/{int(d['id'])}' "
+              "target='_blank'>View it</a></p></div>")
+    check = ("<label style='display:flex;gap:8px;align-items:center;margin:4px 0 10px'>"
+             "<input type='checkbox' name='confirm_new' value='1' required style='width:auto;margin:0'> "
+             "This is a different business — add it as new</label>")
+    return banner, check
+
+
 def _check_page(vertical: str, name: str, city: str, state: str, website: str, cand: dict,
                 from_post: int | None = None) -> HTMLResponse:
     """The editable 'Check the details' form (shared by the normal flow and 'add from my poster')."""
@@ -203,14 +227,16 @@ def _check_page(vertical: str, name: str, city: str, state: str, website: str, c
                   f"value='{esc(','.join(cand.get('dietary_tags') or []))}' placeholder='vegetarian, vegan, halal'>")
     will_live = submissions._high_confidence({**cand, "name": cand.get("name") or name, "city": cand.get("city") or city,
                                                "state": cand.get("state") or state})
+    dup_html, dup_check = _dup_warning(cand.get("name") or name, cand.get("city") or city, cand.get("state") or state,
+                                       cand.get("phone"), cand.get("website") or website)
     note = ("<div class='banner ok'>✓ Looks complete — this listing will go <b>live immediately</b> when you confirm.</div>"
             if will_live else
             "<div class='banner'>We'll give this one a quick look before it goes live (usually within a day). Adding a phone, "
             "website or address and a clear description speeds it up.</div>")
     body = (
         f"<h1>Check the details</h1><p class='muted'>We pre-filled what we found for <b>{esc(name)}</b>. Fix anything that's off, then confirm.</p>"
-        + photo + note +
-        "<form class='vf' method='post' action='/add-business/confirm'>"
+        + photo + dup_html + note +
+        "<form class='vf' method='post' action='/add-business/confirm'>" + dup_check
         + ((f"<input type='hidden' name='from_post' value='{int(from_post)}'><label>Category</label><select name='vertical'>"
             + "".join(f"<option value='{k}'{' selected' if k == vertical else ''}>{esc(verticals.VERTICALS[k]['label'])}</option>"
                       for k in submissions.SUBMITTABLE) + "</select>")
@@ -290,6 +316,19 @@ async def confirm_post(request: Request) -> HTMLResponse:
         payload["photo_url"] = form.get("photo_url").strip()
     if (form.get("hours") or "").strip():
         payload["hours_json"] = {"raw": form.get("hours").strip()}
+    # Already listed? Unless they ticked "different business", show the check page again with the
+    # claim-it-instead offer rather than creating a duplicate.
+    if not form.get("confirm_new"):
+        try:
+            from .. import business_link
+            dup = business_link.find_existing(payload.get("name"), payload.get("city"), payload.get("state"),
+                                              payload.get("phone"), payload.get("website"))
+        except Exception:
+            dup = None
+        if dup and vertical in submissions.SUBMITTABLE:
+            fp = (form.get("from_post") or "").strip()
+            return _check_page(vertical, payload.get("name") or "", payload.get("city") or "", payload.get("state") or "",
+                               payload.get("website") or "", payload, from_post=int(fp) if fp.isdigit() else None)
     # Judge "clean enough to publish now" on what the PUBLIC will see -- before the owner's own sign-in
     # email is filled in below, so that alone never counts as the listing's contact details.
     instant = submissions._high_confidence(payload)

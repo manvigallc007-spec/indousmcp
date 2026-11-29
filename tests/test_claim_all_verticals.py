@@ -129,7 +129,7 @@ def test_claim_post_signs_in_and_redirects_to_manage():
 def test_listing_shows_claim_cta_only_when_unclaimed():
     aid = _mk("apparel", "ZZTEST Claim Apparel")
     try:
-        assert "Own this business? Claim it" in _client.get(f"/listing/apparel/{aid}").text
+        assert "Is this your business?" in _client.get(f"/listing/apparel/{aid}").text
         verticals.set_claimed("apparel", aid, True)
         assert "Own this business? Claim it" not in _client.get(f"/listing/apparel/{aid}").text
     finally:

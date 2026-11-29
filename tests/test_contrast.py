@@ -108,8 +108,6 @@ def test_both_themes_define_the_same_token_set():
     assert set(LIGHT) - set(DARK) == set(), f"light-only tokens: {sorted(set(LIGHT) - set(DARK))}"
 
 
-def test_the_two_dark_blocks_are_identical():
-    """Dark is declared twice — once for the OS preference, once for the explicit choice. If they
-    drift, the toggle and the system setting render differently."""
-    media_dark = _tokens(_CSS.split('@media')[1].split(':root[data-theme="dark"]')[0])
-    assert media_dark == DARK, "the two dark declarations have drifted apart"
+def test_dark_is_opt_in_only():
+    """Light is the default for everyone; dark is declared once, for the explicit toggle."""
+    assert _CSS.count(':root[data-theme="dark"]{') == 1 and "prefers-color-scheme" not in _CSS

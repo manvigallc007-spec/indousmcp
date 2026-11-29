@@ -103,7 +103,7 @@ def test_shareable_pages_point_og_image_at_png_not_svg():
 
 
 def test_explore_no_longer_uses_small_summary_card():
-    html = _client.get("/explore").text
+    html = _client.get("/").text
     assert 'content="summary"' not in html             # was twitter:card=summary (tiny) -> now large
     assert _og_image(html).endswith("/og.png")
 

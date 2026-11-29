@@ -270,6 +270,51 @@ def top_misses(days: int = 30, limit: int = 25) -> list[dict]:
 
 
 # ------------------------------------------------------------- first-party pageviews (human traffic)
+_BOT_UA = ("bot", "crawl", "spider", "slurp", "preview", "facebookexternalhit", "whatsapp", "telegram",
+           "headless", "python-", "curl/", "wget", "httpx")
+
+
+def is_bot(user_agent: str | None) -> bool:
+    ua = (user_agent or "").lower()
+    return not ua or any(b in ua for b in _BOT_UA)
+
+
+def log_post_view(post_id: int) -> None:
+    """One human view of a poster's page (daily aggregate)."""
+    try:
+        db.execute("INSERT INTO post_views (post_id, day, count) VALUES (%s, current_date, 1) "
+                   "ON CONFLICT (post_id, day) DO UPDATE SET count = post_views.count + 1", (int(post_id),))
+    except Exception:
+        pass
+
+
+def post_views(post_ids: list[int], days: int = 30) -> dict[int, int]:
+    """{post_id: views in the last `days`} (0 for none)."""
+    ids = [int(i) for i in post_ids if i]
+    if not ids:
+        return {}
+    try:
+        rows = db.query(f"SELECT post_id, sum(count) AS n FROM post_views WHERE post_id = ANY(%s) "
+                        f"AND day > current_date - {int(days)} GROUP BY post_id", (ids,))
+    except Exception:
+        rows = []
+    out = {i: 0 for i in ids}
+    out.update({int(r["post_id"]): int(r["n"]) for r in rows})
+    return out
+
+
+def listing_daily(vertical: str, record_id: int, kinds: tuple[str, ...], days: int = 30) -> list[int]:
+    """Per-day totals of the given event kinds for a listing (oldest→newest, 0-filled)."""
+    try:
+        rows = db.query(
+            "SELECT day, sum(count) AS n FROM listing_events "
+            f"WHERE vertical=%s AND record_id=%s AND kind = ANY(%s) AND day > current_date - {int(days)} "
+            "GROUP BY day", (vertical, record_id, list(kinds)))
+    except Exception:
+        return [0] * days
+    return _fill_series(rows, days)
+
+
 def log_pageview(path: str) -> None:
     """Count a public HTML pageview (server-side -> not blocked by ad-blockers). Daily aggregate."""
     db.execute(

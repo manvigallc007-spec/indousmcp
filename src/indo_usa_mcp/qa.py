@@ -200,6 +200,7 @@ def trending(limit: int = 5) -> list[dict]:
     """Recent published questions with the most engagement — for the Today feed."""
     return db.query(
         "SELECT slug, title, answer_count FROM questions WHERE status='published' "
+        "AND length(trim(title)) >= 12 "                      # a 'question' shorter than that isn't one
         "AND created_at > now() - interval '30 days' "
         "ORDER BY (answer_count*3 + view_count) DESC, created_at DESC LIMIT %s", (limit,))
 
@@ -249,7 +250,7 @@ def moderate_answer(answer_id: int, approve: bool) -> None:
 def unanswered(limit: int = 50, vertical: str | None = None, city: str | None = None) -> list[dict]:
     """Published questions with no community (non-AI) answer — a demand signal for outreach. Optional
     vertical / city narrow it to what a business can answer ("questions near you")."""
-    where, params = ["q.status='published'"], []
+    where, params = ["q.status='published'", "length(trim(q.title)) >= 12"], []
     if vertical:
         where.append("q.vertical = %s")
         params.append(vertical)

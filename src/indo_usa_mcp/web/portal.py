@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.routing import Route
 
-from .. import analytics, flyer, owner_content, photos as photos_mod, reviews as reviews_mod, \
+from .. import analytics, db, flyer, owner_content, photos as photos_mod, reviews as reviews_mod, \
     submissions, verticals
 from ..config import settings
 from ..events import pipeline as events
@@ -203,6 +203,65 @@ def edit_get(request: Request) -> HTMLResponse:
 
 
 # ----------------------------------------------------------------- owner engagement (offers + review replies)
+def _activity_chart(views: list[int], taps: list[int]) -> str:
+    """30-day bar chart: daily page views (light bars) with calls/website/directions taps (dark bars)
+    on top -- inline SVG, theme-coloured, no JS, no library."""
+    n = len(views)
+    if not n or not (sum(views) or sum(taps)):
+        return ""
+    peak = max(max(views), max(taps), 1)
+    w, h, gap = 600, 120, 2
+    bw = (w - gap * (n - 1)) / n
+    bars = []
+    for i, (v, t) in enumerate(zip(views, taps)):
+        x = round(i * (bw + gap), 1)
+        vh = round(h * v / peak, 1)
+        th = round(h * t / peak, 1)
+        if vh:
+            bars.append(f"<rect x='{x}' y='{h - vh}' width='{round(bw, 1)}' height='{vh}' rx='2' "
+                        f"style='fill:var(--brand-tint-2,var(--panel-2))'><title>{v} views</title></rect>")
+        if th:
+            bars.append(f"<rect x='{x}' y='{h - th}' width='{round(bw, 1)}' height='{th}' rx='2' "
+                        f"style='fill:var(--brand-strong)'><title>{t} taps</title></rect>")
+    return ("<div style='margin:12px 0 18px'><svg viewBox='0 0 600 120' preserveAspectRatio='none' "
+            "role='img' aria-label='Daily views and taps, last 30 days' "
+            "style='width:100%;height:130px;display:block;border-bottom:1px solid var(--line)'>"
+            + "".join(bars) + "</svg>"
+            "<div class='muted' style='font-size:12px;display:flex;justify-content:space-between;margin-top:4px'>"
+            "<span>30 days ago</span><span><span style='color:var(--brand-strong)'>■</span> calls/website/directions · "
+            "<span style='opacity:.6'>■</span> page views</span><span>today</span></div></div>")
+
+
+def _posters_perf(vertical: str, rec_id: int, email: str) -> str:
+    """'Your posters': every poster linked to this listing (or posted by this owner), with 30-day
+    views; the best one is called out."""
+    try:
+        from .. import posters as _posters
+        rows = db.query("SELECT * FROM posts WHERE status IN ('live','expired') AND "
+                        "((listing_vertical = %s AND listing_id = %s) OR lower(owner_email) = lower(%s)) "
+                        "AND coalesce(went_live_at, created_at) > now() - interval '120 days' "
+                        "ORDER BY coalesce(went_live_at, created_at) DESC LIMIT 20", (vertical, rec_id, email))
+    except Exception:
+        return ""
+    if not rows:
+        return ("<h3 style='margin-top:22px'>Your posters</h3><p class='muted'>Post a sale, event or class flyer — "
+                "it goes on the Community board, into Dost's answers and onto our Facebook page. "
+                "<a href='/post'>Post a poster →</a></p>")
+    views = analytics.post_views([r["id"] for r in rows], 30)
+    best = max(rows, key=lambda r: views.get(r["id"], 0))
+    lines = "".join(
+        f"<div class='lc' style='display:flex;justify-content:space-between;gap:10px;align-items:center'>"
+        f"<span><a href='{esc(_posters.path_for(r))}' target='_blank'>{esc(r['title'])}</a> "
+        f"<span class='muted'>· {esc('live' if r['status'] == 'live' else 'ended')}</span></span>"
+        f"<b>{views.get(r['id'], 0)} <span class='muted' style='font-weight:400'>views</span></b></div>" for r in rows)
+    top = ""
+    if views.get(best["id"], 0) > 0:
+        top = (f"<div class='banner ok'>🏆 <b>{esc(best['title'])}</b> brought the most visits "
+               f"({views[best['id']]} in 30 days). Posters like it work — "
+               "<a href='/post'>post another</a> or turn on weekly repeat in <a href='/account/posts'>My posters</a>.</div>")
+    return f"<h3 style='margin-top:22px'>Your posters <span class='muted' style='font-size:13px;font-weight:400'>· views, last 30 days</span></h3>{top}{lines}"
+
+
 def listing_manage(request: Request) -> HTMLResponse:
     vertical, rec_id = request.path_params["vertical"], int(request.path_params["id"])
     rec, resp = _require_owner(request, vertical, rec_id)
@@ -367,11 +426,14 @@ def listing_manage(request: Request) -> HTMLResponse:
         "are real visits to your public page. Click-through = how many viewers then called, tapped your "
         "website, or got directions.</p>")
 
+    chart = _activity_chart(analytics.listing_daily(vertical, rec_id, ("view",), 30),
+                            analytics.listing_daily(vertical, rec_id, ("call", "website", "directions"), 30))
     body = (f"<h2>{esc(rec['name'])}</h2>"
             f"<p class='muted'><a href='/portal/edit/{vertical}/{rec_id}'>Edit details</a> · "
             f"<a href='/listing/{vertical}/{rec_id}' target='_blank'>View public page</a> · "
+            f"<a href='/account/business/{vertical}/{rec_id}/complete'>Complete profile</a> · "
             "<a href='/account/business'>‹ My businesses</a></p>"
-            + metrics + messages_html + photos_html + offers + reviews_html)
+            + metrics + chart + _posters_perf(vertical, rec_id, email) + messages_html + photos_html + offers + reviews_html)
     return _page(f"Manage {rec['name']}", body)
 
 

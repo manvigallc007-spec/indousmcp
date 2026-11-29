@@ -159,8 +159,7 @@ _CHAT_HTML = """<!doctype html><html lang="__LANG__"><head>
 <link rel="canonical" href="__OGURL__">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#b4530f" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#b4530f">
 __THEMEHEAD__
 __MAPHEAD__
 __GA__
@@ -455,7 +454,7 @@ __SKIPLINK__
   __POSTERS__
   <div class="qtabs" role="tablist">__QTABS__</div>
   __QLISTS__
-  <p class="belowlinks"><a href="/explore">Prefer to browse? Explore categories, deals &amp; events →</a>
+  <p class="belowlinks"><a href="/">Prefer to browse? Explore categories, deals &amp; events →</a>
    · <a href='/post'>Post a poster free</a> · <a href='/add-business'>List your business free</a> · <a href='/terms'>Info only — verify before relying</a> · <a href='/about'>About</a> · <a href='/faq'>FAQ</a></p>
  </div>
 </section>
@@ -1035,7 +1034,7 @@ def chat_page(request: Request) -> HTMLResponse:
         'title="Post a poster: event, class, promotion or notice" aria-label="Post a poster">📎 <span>Post a poster</span></button>'
         f'<input type="file" id="flyerfile" accept="{_posters.ACCEPT_ATTR}" style="display:none">'
         if _posters.enabled() else "")
-    og_url = base + "/"          # the chat is the homepage
+    og_url = base + "/chat"
     og_img = f"{base}/og.png"    # raster card (SVG OG images don't render on FB/LinkedIn/WhatsApp/X)
     aname_raw = settings.assistant_name
     og_desc = (f"{settings.platform_name} — your guide to Indian America. Find Indian restaurants, "
@@ -1346,14 +1345,8 @@ async def chat_flyer(request: Request) -> JSONResponse:
                                   f"Review and confirm the details here: {link}", "link": link})
 
 
-def chat_redirect(request: Request) -> RedirectResponse:
-    q = str(request.url.query)
-    return RedirectResponse("/" + (f"?{q}" if q else ""), status_code=301)
-
-
 routes = [
-    Route("/", chat_page, methods=["GET"]),           # the chatbot is the homepage
-    Route("/chat", chat_redirect, methods=["GET"]),
+    Route("/chat", chat_page, methods=["GET"]),       # Dost (the portal home is "/", 2026-11-29)
     Route("/chat/api", chat_api, methods=["POST"]),
     Route("/chat/stream", chat_stream, methods=["POST"]),
     Route("/chat/contribute", chat_contribute, methods=["POST"]),

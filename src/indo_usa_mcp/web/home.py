@@ -12,7 +12,7 @@ import html
 import time
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse
+from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.routing import Route
 
 from .. import db, verticals
@@ -68,16 +68,93 @@ def _hero(city: str, state: str) -> str:
                 f"<p class='hero-loc'>{icon('map-pin', 14)} Type a city in the search box, or use "
                 f"<b>{_esc(i18n.tr('near_me'))}</b>.</p>")
     return (
-        "<section class='hero'>"
-        f"<h1>Find Indian America, near you</h1>"
-        "<p class='hero-sub'>Restaurants, temples, groceries, doctors, salons, events and deals for the Indian "
-        "community across the USA — in one place.</p>"
+        "<section class='hero'><div class='hero-in'>"
+        f"<h1>Find trusted Indian businesses, temples &amp; events{(' in ' + _esc(city)) if city else ' near you'}</h1>"
+        "<p class='hero-sub'>Restaurants, groceries, temples, doctors, salons, classes, events and deals for the "
+        "Indian community across the USA — reviewed by the community, verified by owners.</p>"
         f"<div class='hero-search'>{shell.search_form('', where)}</div>"
         f"<div class='pops'><span class='muted'>Popular:</span>{chips}</div>"
-        f"{loc_line}</section>")
+        f"{loc_line}</div></section>")
 
 
 def _categories() -> str:
+    counts = _counts()
+    order = list(shell.TOP_CATEGORIES) + [v for v in verticals.VERTICALS if v not in shell.TOP_CATEGORIES]
+    cells = ""
+    for v in order:
+        cfg = verticals.VERTICALS.get(v)
+        if not cfg:
+            continue
+        n = counts.get(v, 0)
+        href = "/events" if v == "events" else f"/browse/{v}"
+        cells += (f"<a class='icat' href='{href}' style='--c:var(--cat-{v})'><span class='icat-ic'>{cat_icon(v, 26)}</span>"
+                  f"<b>{_esc(cfg['label'])}</b><span class='icat-n'>{n:,}</span></a>")
+    return (f"<section class='sec cats'><div class='sec-h'><div><h2>{icon('layout', 20)}Browse by category</h2></div>"
+            f"<a href='/browse'>{_esc(i18n.tr('nav_all_categories'))} {icon('arrow-right', 14)}</a></div>"
+            f"<div class='icatgrid'>{cells}</div></section>")
+
+
+def _trust() -> str:
+    c = _counts()
+    biz = sum(v for k, v in c.items() if k != "events")
+    items = ((icon("building", 22), f"{biz:,}+ listings", "Indian businesses &amp; temples"),
+             (icon("badge-check", 22), "Verified owners", "look for the badge"),
+             (icon("star", 22), "Real reviews", "from the community"),
+             (icon("globe", 22), "3 languages", "English · हिंदी · తెలుగు"))
+    return ("<section class='trust'>" + "".join(
+        f"<div><span class='tr-ic'>{ic}</span><span><b>{b}</b><span>{t}</span></span></div>" for ic, b, t in items)
+        + "</section>")
+
+
+def _popular(city: str, state: str) -> str:
+    """Top-rated businesses near the viewer (photo-first), as Sulekha-style rows."""
+    try:
+        from .. import hours
+        merged: list[dict] = []
+        for v in _BIZ_VERTICALS:
+            tbl = verticals._table(v)
+            where = "deleted_at IS NULL AND is_active AND name IS NOT NULL"
+            params: list = []
+            if city and state:
+                where += " AND lower(city) = lower(%s) AND lower(state) = lower(%s)"
+                params = [city, state]
+            elif state:
+                where += " AND lower(state) = lower(%s)"
+                params = [state]
+            try:
+                for r in db.query(f"SELECT {_CARD_COLS} FROM {tbl} WHERE {where} ORDER BY "
+                                  "(coalesce(community_rating, rating, 0) * ln(2 + coalesce(community_rating_count, rating_count, 0))) DESC, "
+                                  "(photo_url IS NOT NULL) DESC LIMIT 2", params):
+                    r["vertical"] = v
+                    merged.append(r)
+            except Exception:
+                continue
+        merged.sort(key=lambda r: (float(r.get("community_rating") or r.get("rating") or 0), bool(r.get("photo_url"))),
+                    reverse=True)
+        rows = merged[:6]
+        if len(rows) < 4 and (city or state):
+            return _popular("", "")
+        hours.annotate(rows)
+        inner = cards.cards_grid(rows, None, show_vertical=True, back="/") if rows else ""
+        where = city or state
+        return _section(f"Top-rated {('in ' + _esc(where)) if where else 'across the USA'}", "star", "/browse",
+                        "Browse all", f"<div class='two2'>{inner}</div>" if inner else "")
+    except Exception:
+        return ""
+
+
+def _ask_dost() -> str:
+    qs = ("Best biryani near me", "Telugu-speaking dentist in Dallas", "Diwali events this weekend",
+          "Indian grocery open now", "Immigration lawyer for H-1B")
+    chips = "".join(f"<a class='pop' href='/chat?q={_esc(q)}'>{_esc(q)}</a>" for q in qs)
+    return (f"<section class='sec askband'><div><h2>{icon('message', 20)}Not sure where to start? Ask {_esc(settings.assistant_name)}</h2>"
+            "<p class='muted'>Our assistant answers in English, हिंदी or తెలుగు — by text or voice — from verified listings, "
+            "events and community knowledge.</p>"
+            f"<div class='pops' style='justify-content:flex-start'>{chips}</div></div>"
+            f"<a class='btn btn-primary' href='/chat'>{icon('message', 16)}Ask {_esc(settings.assistant_name)}</a></section>")
+
+
+def _categories_photo() -> str:
     counts = _counts()
     cells = ""
     for v in shell.TOP_CATEGORIES:
@@ -289,8 +366,9 @@ def _stats() -> list[tuple[str, str]]:
 
 # ------------------------------------------------------------------------------- page
 def _body(city: str, state: str) -> str:
-    return (_hero(city, state) + _categories() + _deals(city, state) + _new_businesses(city, state)
-            + _events(city, state) + _posters_row(city, state) + _news() + _today_and_movies() + _owner_banner())
+    return (_hero(city, state) + _trust() + _categories() + _popular(city, state) + _deals(city, state)
+            + _events(city, state) + _posters_row(city, state) + _ask_dost() + _news() + _today_and_movies()
+            + _owner_banner())
 
 
 _STRIP_CACHE: dict[tuple, tuple[float, str]] = {}
@@ -339,15 +417,46 @@ def home(request: Request) -> HTMLResponse:
     import json
     jsonld = json.dumps([
         {"@context": "https://schema.org", "@type": "CollectionPage", "name": f"Explore {settings.platform_name}",
-         "url": base + "/explore", "isPartOf": {"@type": "WebSite", "name": settings.platform_name, "url": base + "/"}},
+         "url": base + "/", "isPartOf": {"@type": "WebSite", "name": settings.platform_name, "url": base + "/"}},
+        {"@context": "https://schema.org", "@type": "WebSite", "name": settings.platform_name, "url": base + "/",
+         "potentialAction": {"@type": "SearchAction", "target": base + "/find?q={search_term_string}",
+                             "query-input": "required name=search_term_string"}},
     ], ensure_ascii=False)
-    return shell.page(f"Explore Indian America · {settings.platform_name}", body, desc=desc,
-                      canonical=base + "/explore", jsonld=jsonld, css=CSS, active="/explore", header_search=False)
+    return shell.page(f"{settings.platform_name} — Indian restaurants, temples, events & deals near you", body,
+                      desc=desc, canonical=base + "/", jsonld=jsonld, css=CSS, active="/", header_search=False)
 
 
 CSS = cards.CSS + """
- .hero{text-align:center;padding:34px 0 10px;max-width:860px;margin:0 auto}
- .hero h1{font-size:clamp(30px,4.6vw,46px);margin:0 0 10px}
+ .hero{position:relative;margin:6px 0 0;padding:42px 20px 30px;text-align:center;border-radius:var(--r-2xl);
+   background:radial-gradient(900px 300px at 50% -60px,var(--brand-tint-2),transparent 70%),
+              linear-gradient(180deg,var(--brand-tint),var(--panel));border:1px solid var(--line)}
+ .hero-in{max-width:880px;margin:0 auto}
+ .hero h1{font-size:clamp(28px,4.2vw,44px);margin:0 0 10px;letter-spacing:-.025em;line-height:1.12}
+ .trust{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0 6px}
+ .trust>div{display:flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);
+   padding:12px 14px;box-shadow:var(--shadow-1)}
+ .tr-ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;flex:none;color:var(--brand-strong);background:var(--brand-tint)}
+ .trust b{display:block;font-size:15.5px} .trust span span{font-size:12.5px;color:var(--muted)}
+ .icatgrid{display:grid;grid-template-columns:repeat(8,1fr);gap:10px}
+ .icat{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:14px 6px 12px;background:var(--panel);
+   border:1px solid var(--line);border-radius:var(--r-lg);color:var(--ink);text-decoration:none;transition:.15s}
+ .icat:hover{transform:translateY(-2px);box-shadow:var(--shadow-3);border-color:color-mix(in srgb,var(--c) 45%,var(--line));text-decoration:none}
+ .icat-ic{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;color:var(--c);
+   background:color-mix(in srgb,var(--c) 13%,var(--panel))}
+ .icat b{font-size:13.5px;line-height:1.25} .icat-n{font-size:12px;color:var(--muted)}
+ .two2 .bgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .two2 .bcard{grid-template-columns:104px minmax(0,1fr);align-items:start}
+ .two2 .bc-media{width:104px;height:104px}
+ .two2 .bc-actions{grid-column:1/-1;flex-direction:row;min-width:0} .two2 .bc-call{flex:1}
+ .askband{display:flex;gap:20px;align-items:center;justify-content:space-between;background:linear-gradient(135deg,var(--accent-tint),var(--panel));
+   border:1px solid var(--line);border-radius:var(--r-2xl);padding:22px 26px}
+ .askband h2{margin:0 0 6px;font-size:22px;display:flex;gap:8px;align-items:center} .askband p{margin:0 0 10px}
+ .askband>.btn{white-space:nowrap;flex:none}
+ @media(max-width:980px){.icatgrid{grid-template-columns:repeat(4,1fr)}.trust{grid-template-columns:1fr 1fr}.two2 .bgrid{grid-template-columns:1fr}
+   .askband{flex-direction:column;align-items:flex-start}}
+ @media(max-width:560px){.icatgrid{grid-template-columns:repeat(3,1fr)}.icat-ic{width:46px;height:46px}.hero{padding:26px 14px 20px}
+   .trust{gap:8px}.trust>div{padding:10px;gap:9px}.tr-ic{width:34px;height:34px;border-radius:10px}.trust b{font-size:14px}
+   .trust span span{font-size:12px}}
  .hero-sub{color:var(--ink-2);font-size:17px;margin:0 auto 22px;max-width:640px}
  .hero-search .hsearch{border-radius:var(--r-xl);background:var(--panel);box-shadow:var(--shadow-3);border-color:var(--line)}
  .hero-search .hsearch input{font-size:16px;padding:14px 0}
@@ -433,4 +542,9 @@ CSS = cards.CSS + """
 from .posts import TILE_CSS as _TILE_CSS  # noqa: E402
 CSS += _TILE_CSS
 
-routes = [Route("/explore", home, methods=["GET"])]
+def explore_redirect(request: Request) -> RedirectResponse:
+    """/explore was the portal's address while '/' was the chat; the portal is now the homepage."""
+    return RedirectResponse("/", status_code=301)
+
+
+routes = [Route("/", home, methods=["GET"]), Route("/explore", explore_redirect, methods=["GET"])]

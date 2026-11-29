@@ -116,7 +116,7 @@ def test_no_script_block_is_unbalanced(pages):
 # Custom properties a COMPONENT sets on its own elements rather than on :root. The stylesheet that
 # reads them ships on every page, but the declaration only exists where the component is rendered —
 # so a page without any category cards legitimately has `var(--c)` with no page-level declaration.
-_ELEMENT_LOCAL = {"--c"}
+_ELEMENT_LOCAL = {"--c", "--img"}   # set inline per element (category colour, photo url)
 
 
 def _declared(text: str) -> set[str]:

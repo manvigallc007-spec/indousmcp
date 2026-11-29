@@ -18,13 +18,12 @@ def _canonical(html_text: str) -> str | None:
     return m.group(1) if m else None
 
 
-def test_explore_canonicalizes_to_itself_not_home():
-    # /explore (the picture dashboard) and / (the chat) are different pages: each must name itself as
-    # canonical, never the other (the old bug was /explore pointing at "/").
-    r = _client.get("/explore")
-    assert r.status_code == 200
-    assert _canonical(r.text) == f"{_BASE}/explore"
+def test_explore_redirects_to_the_portal_home_and_chat_self_canonicalizes():
+    # since 2026-11-29 the portal IS the homepage: /explore 301s to "/", and the chat (/chat) names itself.
+    r = _client.get("/explore", follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == "/"
     assert _canonical(_client.get("/").text) == f"{_BASE}/"
+    assert _canonical(_client.get("/chat").text) == f"{_BASE}/chat"
 
 
 def test_home_canonicalizes_to_itself():

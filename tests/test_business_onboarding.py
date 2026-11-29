@@ -211,3 +211,43 @@ def test_checklist_and_strings(env, shop):
     for k, v in posts_i18n.T.items():
         assert set(v) == {"en", "hi", "te"} and all(v.values()), k
     assert verticals._table("apparel") == "apparel"
+
+
+# ------------------------------------------------------------------------------ duplicates, dashboard, offers
+def test_add_business_warns_about_existing_listing(env, shop, monkeypatch):
+    monkeypatch.setattr("indo_usa_mcp.web.addbiz.portal_email", lambda req: OWNER)
+    assert business_link.find_existing("ZZTEST Patel Sarees", "Edison", "NJ")["id"] == shop
+    form = {"vertical": V, "name": "ZZTEST Patel Sarees", "city": "Edison", "state": "NJ", "phone": "732-555-0199",
+            "address_full": "9 Oak Tree Rd", "website": "", "email": "", "languages": "", "description": "x" * 30}
+    r = client.post("/add-business/confirm", data=form, follow_redirects=False)
+    assert r.status_code == 200 and "already listed" in r.text and f"/claim/start/{V}/{shop}" in r.text
+    assert "name='confirm_new'" in r.text
+    assert db.query_one("SELECT count(*) AS n FROM apparel WHERE name = 'ZZTEST Patel Sarees'")["n"] == 1
+    db.execute("DELETE FROM submissions WHERE payload->>'name' = 'ZZTEST Patel Sarees'")
+
+
+def test_dashboard_chart_and_poster_views(env, shop, monkeypatch):
+    from indo_usa_mcp import analytics
+    from indo_usa_mcp.web import portal
+    ownership._grant(V, shop, OWNER, "admin", "test")
+    p = posters.get(_promo(env)["id"])
+    # a human view counts, a bot / link-preview fetch doesn't
+    client.get(posters.path_for(p), headers={"user-agent": "Mozilla/5.0 (iPhone)"})
+    client.get(posters.path_for(p), headers={"user-agent": "facebookexternalhit/1.1"})
+    assert analytics.post_views([p["id"]], 30)[p["id"]] == 1
+    db.execute("INSERT INTO listing_events (vertical, record_id, kind, day, count) VALUES (%s,%s,'view',current_date,5) "
+               "ON CONFLICT DO NOTHING", (V, shop))
+    monkeypatch.setattr(portal, "portal_email", lambda req: OWNER)
+    t = client.get(f"/portal/listing/{V}/{shop}").text
+    assert "Daily views and taps" in t and "Your posters" in t and "brought the most visits" in t
+    db.execute("DELETE FROM listing_events WHERE vertical = %s AND record_id = %s", (V, shop))
+    db.execute("DELETE FROM post_views WHERE post_id = %s", (p["id"],))
+
+
+def test_dost_sale_question_shows_promo_posters(env, shop):
+    from indo_usa_mcp import assistant
+    p = _promo(env)
+    assert assistant._is_deal_query("any saree sales in Edison")
+    assert not assistant._is_deal_query("house for sale in Edison")
+    res = assistant._deals_reply("diwali sale in edison", None, None)
+    assert any(c.get("vertical") == "posts" and c["id"] == p["id"] for c in res["cards"])

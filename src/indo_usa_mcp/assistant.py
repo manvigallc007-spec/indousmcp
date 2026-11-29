@@ -1364,9 +1364,11 @@ def _movies_reply(query: str, filters: dict | None) -> dict:
 # --- deals: "free biryani coupons in Dallas" -> live owner offers + DealsBanana coupons. Every
 # DealsBanana card links to its DealsBanana claim page (claiming + the QR live there). "offer" is
 # deliberately NOT a trigger word: "restaurants that offer catering" is a place search.
-_DEAL_RE = re.compile(r"\b(deals?|coupons?|discounts?|promos?|promotions?|bogo|freebies?|vouchers?)\b"
+_DEAL_RE = re.compile(r"\b(deals?|coupons?|discounts?|promos?|promotions?|bogo|freebies?|vouchers?|specials|"
+                      r"clearance|special offers?|offers)\b|(?<!for )\bsales?\b(?! (?:tax|job|jobs|rep|person))"
                       r"|\d+\s*%\s*off\b|\bpercent off\b")
-_DEAL_STOP = {"deal", "deals", "coupon", "coupons", "discount", "discounts", "promo", "promos",
+_DEAL_STOP = {"sale", "sales", "offers", "offer", "specials", "special", "clearance",
+              "deal", "deals", "coupon", "coupons", "discount", "discounts", "promo", "promos",
               "promotion", "promotions", "bogo", "freebie", "freebies", "voucher", "vouchers", "any",
               "are", "there", "the", "for", "near", "me", "in", "at", "on", "show", "find", "get",
               "what", "whats", "some", "good", "best", "this", "week", "weekend", "today", "free",
@@ -1376,6 +1378,35 @@ _DEAL_STOP = {"deal", "deals", "coupon", "coupons", "discount", "discounts", "pr
 
 def _is_deal_query(query: str) -> bool:
     return bool(_DEAL_RE.search((query or "").lower()))
+
+
+def _promo_posters(city: str | None) -> list[dict]:
+    """Live business-promotion posters (sales, grand openings, specials) -- skipping ones already shown
+    as their listing's Offer, so nothing appears twice."""
+    try:
+        from . import posters
+        if not posters.enabled():
+            return []
+        rows = posters.live(city=city, kind="promo", limit=20, newest=True) if city else \
+            posters.live(kind="promo", limit=20, newest=True)
+        return [p for p in rows if not p.get("offer_post_id")]
+    except Exception:
+        return []
+
+
+def _promo_cards(rows: list[dict]) -> list[dict]:
+    from . import posters
+    out = []
+    for p in rows:
+        x = posters.extras(p)
+        feats = [f for f in (p.get("organizer"), ", ".join(y for y in (p.get("city"), p.get("state")) if y),
+                             x.get("price")) if f]
+        out.append({"vertical": "posts", "id": p["id"], "name": p["title"],
+                    "description": (p.get("description") or "")[:240],
+                    "photo_url": (posters._base() + posters.thumb_src(p)) if p.get("image_path") else None,
+                    "website": posters.url_for(p), "cta_label": "See the poster", "city": p.get("city"),
+                    "state": p.get("state"), "lat": p.get("lat"), "lng": p.get("lng"), "features": feats})
+    return out
 
 
 def _deals_reply(query: str, filters: dict | None, geo: dict | None = None) -> dict:
@@ -1392,20 +1423,26 @@ def _deals_reply(query: str, filters: dict | None, geo: dict | None = None) -> d
         except Exception:
             city = None
     rows = owner_content.live_offers(city=city, limit=40) if city else []
+    promo = _promo_posters(city)
     note = ""
-    if city and not rows:
+    if city and not rows and not promo:
         note = f"I don't see live deals in {city.title()} right now, so here's what's on elsewhere. "
-    if not rows:
+    if not rows and not promo:
         rows = owner_content.live_offers(limit=40)
+        promo = _promo_posters(None)
     words = [w for w in re.findall(r"[a-z]+", ql) if w not in _DEAL_STOP and len(w) > 2
              and not (city and w in city.lower())]
     if words:
         hits = [o for o in rows if any(w in f"{o.get('title')} {o.get('body')}".lower() for w in words)]
-        rows = hits or rows
+        phits = [p for p in promo if any(w in f"{p.get('title')} {p.get('description')} {p.get('text_orig')} "
+                                                f"{p.get('organizer')}".lower() for w in words)]
+        if hits or phits:
+            rows, promo = hits, phits
     if (filters or {}).get("free_only") or re.search(r"\bfree\b", ql):
         rows = [o for o in rows if not o.get("partner") or o.get("is_free")] or rows
     rows = rows[:12]
-    if not rows:
+    promo = promo[:max(0, 12 - len(rows))] if rows else promo[:12]
+    if not rows and not promo:
         return {"reply": "There are no live deals right now. Check the Deals page again soon.",
                 "cards": [], "provider": "deals"}
     cards = []
@@ -1422,6 +1459,7 @@ def _deals_reply(query: str, filters: dict | None, geo: dict | None = None) -> d
                       "website": o.get("url"),       # DealsBanana claim page / our listing page
                       "cta_label": "Claim on DealsBanana" if partner else "View offer",
                       "features": feats})
+    cards += _promo_cards(promo)
     where = f" in {city.title()}" if city and not note else ""
     has_partner = any(o.get("partner") for o in rows)
     tail = (" Tap a deal to claim it on DealsBanana, then show the QR at the restaurant."

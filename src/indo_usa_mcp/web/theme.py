@@ -16,11 +16,9 @@ CSP) and linked from every shell *before* that shell's own ``<style>`` block —
 still wins on a tie. Pages are migrated to reference ``var(--token)`` instead of literal hex; once a
 page is fully migrated it is automatically dark-mode correct.
 
-Theming contract (three states, the same one the rest of the web follows)
-  * ``:root``                                   -> the complete light palette
-  * ``@media (prefers-color-scheme: dark)``     -> dark, guarded by ``:not([data-theme="light"])``
-    so an explicit light choice still wins
-  * ``:root[data-theme="dark"]``                -> dark, chosen explicitly
+Theming contract (two states, since 2026-11-29 light is the default for everyone)
+  * ``:root``                                   -> the complete light palette (default)
+  * ``:root[data-theme="dark"]``                -> dark, chosen explicitly with the toggle
 
 Never give a colour its only definition inside a media query: light is always the base.
 """
@@ -131,22 +129,15 @@ def _decls(palette: dict[str, str], indent: str) -> str:
     return "\n".join(indent + " ".join(items[i:i + 3]) for i in range(0, len(items), 3))
 
 
-# Light is the base, on bare :root — never give a colour its only definition inside a media query.
-# Dark is emitted twice from the SAME dict: once for the OS preference (guarded so an explicit light
-# choice still wins) and once for the explicit choice (so the toggle wins in both directions).
+# Light is the default for everyone (a bright, professional portal look -- the user's 2026-11-29 call);
+# dark is opt-in through the sun/moon toggle, remembered per visitor. The OS dark setting is no longer
+# followed automatically.
 TOKENS_CSS = f"""
 :root{{
 {_decls(LIGHT, " ")}
 }}
 
-/* Dark — follows the OS, unless the visitor explicitly chose light. */
-@media (prefers-color-scheme: dark){{
- :root:not([data-theme="light"]){{
-{_decls(DARK, "  ")}
- }}
-}}
-
-/* Dark — chosen explicitly, so the toggle wins in both directions. */
+/* Dark — chosen explicitly with the toggle. */
 :root[data-theme="dark"]{{
 {_decls(DARK, " ")}
 }}
@@ -179,10 +170,6 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .theme-toggle .ti-dark{display:none}
 :root[data-theme="dark"] .theme-toggle .ti-dark{display:inline}
 :root[data-theme="dark"] .theme-toggle .ti-light{display:none}
-@media (prefers-color-scheme: dark){
- :root:not([data-theme="light"]) .theme-toggle .ti-dark{display:inline}
- :root:not([data-theme="light"]) .theme-toggle .ti-light{display:none}
-}
 
 /* ------------------------------------------------------------------ touch: bottom tab bar
    70%+ of local search is on a phone, and the top nav is an eleven-item horizontal scroll strip
@@ -257,7 +244,7 @@ THEME_JS = (
     "(function(){try{var t=localStorage.getItem('na_theme');"
     "if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();"
     "window.naToggleTheme=function(){var r=document.documentElement,c=r.getAttribute('data-theme');"
-    "if(!c){c=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}"
+    "if(!c){c='light';}"
     "var n=c==='dark'?'light':'dark';r.setAttribute('data-theme',n);"
     "try{localStorage.setItem('na_theme',n);}catch(e){}"
     "var m=document.querySelector('meta[name=\"theme-color\"]:not([media])')"

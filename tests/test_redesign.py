@@ -83,10 +83,10 @@ def test_city_is_remembered_from_the_search_box():
     c = TestClient(app)
     r = c.get("/find?q=biryani&where=Irving, TX")
     assert r.status_code == 200 and "na_city=Irving|TX" in r.headers.get("set-cookie", "")
-    explore = c.get("/explore").text
+    explore = c.get("/").text
     assert "Showing <b>Irving, TX</b>" in explore and "value='Irving, TX'" in explore
     c.get("/loc?clear=1&next=/", follow_redirects=False)
-    assert "Showing <b>" not in TestClient(app).get("/explore").text
+    assert "Showing <b>" not in TestClient(app).get("/").text
 
 
 def test_loc_rejects_open_redirect():
@@ -95,11 +95,11 @@ def test_loc_rejects_open_redirect():
 
 
 def test_homepage_is_a_dashboard():
-    t = TestClient(app).get("/explore").text
-    assert "Find Indian America" in t and "catgrid2" in t
+    t = TestClient(app).get("/").text
+    assert "Find trusted Indian businesses" in t and "icatgrid" in t
     assert "Own an Indian business?" in t
     assert '"CollectionPage"' in t and "/chat/api" not in t
-    home = TestClient(app).get("/").text
+    home = TestClient(app).get("/chat").text
     assert "/chat/api" in home and "dost-fab'" not in home.split("</header>")[1].split("<script")[0]
 
 
@@ -148,7 +148,7 @@ def test_old_account_urls_redirect_to_the_new_ones():
     c = TestClient(app)
     for old, new in (("/portal/login", "/login"), ("/portal/register", "/signup"), ("/me", "/account"),
                      ("/portal", "/account/business"), ("/me/login", "/login"), ("/submit", "/add-business"),
-                     ("/portal/add", "/add-business"), ("/chat", "/")):
+                     ("/portal/add", "/add-business"), ("/explore", "/")):
         assert c.get(old, follow_redirects=False).headers["location"] == new, old
 
 

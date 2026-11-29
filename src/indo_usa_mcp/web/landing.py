@@ -1026,6 +1026,37 @@ def _when(dt) -> str:
     return dt.strftime("%a, %b %d, %Y · %I:%M %p")
 
 
+EV_CSS = """<style>
+.evhead{display:flex;justify-content:space-between;gap:16px;align-items:flex-end;flex-wrap:wrap;margin:6px 0 12px}
+.evhead h1{margin:0 0 6px;font-size:clamp(26px,3.4vw,34px);letter-spacing:-.02em}
+.evhead p{margin:0}
+.evchips{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
+.evchip{border:1px solid var(--line-2);background:var(--panel);border-radius:999px;padding:7px 14px;font-weight:700;font-size:14px;
+  color:var(--ink-2);text-decoration:none}
+.evchip:hover{border-color:var(--brand);color:var(--brand-strong);text-decoration:none}
+.evchip.on{background:var(--brand-fill);border-color:var(--brand-fill);color:var(--on-brand)}
+.evday{font-size:17px;margin:22px 0 8px;color:var(--ink-2);letter-spacing:.01em}
+.evlist{display:grid;gap:10px}
+.evcard{display:grid;grid-template-columns:58px 88px minmax(0,1fr);gap:14px;align-items:center;background:var(--panel);
+  border:1px solid var(--line);border-radius:var(--r-lg);padding:10px 12px;color:var(--ink);text-decoration:none;
+  box-shadow:var(--shadow-1);transition:box-shadow .15s}
+a.evcard:hover{box-shadow:var(--shadow-3);text-decoration:none}
+.ev-date{display:flex;flex-direction:column;align-items:center;justify-content:center;width:58px;height:58px;border-radius:14px;
+  background:color-mix(in srgb,var(--cat-events) 12%,var(--panel));color:var(--cat-events);line-height:1}
+.ev-date b{font-size:22px} .ev-date span{font-size:11px;font-weight:800;text-transform:uppercase;margin-top:2px}
+.ev-img{width:88px;height:66px;border-radius:10px;overflow:hidden;background:var(--panel-2)}
+.ev-img img{width:100%;height:100%;object-fit:cover;display:block}
+.ev-body{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ev-body>b{font-size:16px;line-height:1.3}
+.ev-meta{color:var(--muted);font-size:13.5px} .ev-desc{color:var(--ink-2);font-size:13.5px}
+.ev-cat,.ev-poster{align-self:flex-start;font-size:11.5px;font-weight:800;color:var(--cat-events);
+  background:color-mix(in srgb,var(--cat-events) 10%,var(--panel));border-radius:999px;padding:2px 9px;margin-right:4px}
+.ev-poster{color:var(--brand-strong);background:var(--brand-tint)}
+.evempty{background:var(--panel);border:1px dashed var(--line-2);border-radius:var(--r-lg);padding:28px;text-align:center}
+@media(max-width:560px){.evcard{grid-template-columns:50px minmax(0,1fr)}.ev-img{display:none}.ev-date{width:50px;height:50px}}
+</style>"""
+
+
 def _events_by_city(limit: int = 40) -> str:
     """Links to every city page with upcoming events -- the crawl path into /browse/events/<st>/<city>."""
     try:
@@ -1053,69 +1084,109 @@ def events_page(request: Request) -> HTMLResponse:
     # so the same list never lives at two addresses.
     if city and state and len(state.strip()) == 2 and not category:
         return RedirectResponse(f"/browse/events/{_slug(state)}/{_slug(city)}", status_code=301)
-    res = eq.get_indian_events(city=city, state=state, category=category, limit=80)
+    when = request.query_params.get("when") or ""
+    res = eq.get_indian_events(city=city, state=state, category=category, limit=120)
     rows = res.get("results", [])
+    if when == "weekend":
+        import datetime as _d
+        today = _d.date.today()
+        sat = today + _d.timedelta(days=(5 - today.weekday()) % 7)
+        days = {sat - _d.timedelta(days=1), sat, sat + _d.timedelta(days=1)}
+        rows = [r for r in rows if hasattr(r.get("start_at"), "date")
+                and _local(r["start_at"], r.get("state")).date() in days]
     where = ", ".join(x for x in (city, (state.upper() if state else None)) if x) or "the USA"
-    h1 = f"Upcoming Indian-American events in {where}"
-    # Filter (?state=/?city=/?category=) variants always canonicalize to the base URL -- same
-    # facet-navigation pattern as browse_city -- so query-string variants never compete with it as
-    # separate "duplicate" pages in Search Console.
+    h1 = f"Upcoming Indian events in {where}"
+    # Filter (?state=/?city=/?category=/?when=) variants always canonicalize to the base URL -- same
+    # facet-navigation pattern as browse_city -- so query-string variants never compete with it.
     canon = f"{_base()}/events"
 
+    def chip(label: str, **q) -> str:
+        from urllib.parse import urlencode
+        cur = {"category": category or "", "when": when, "state": state or ""}
+        cur.update(q)
+        qs = urlencode({k: v for k, v in cur.items() if v})
+        if q == {"category": "", "when": ""}:
+            on = not category and not when
+        elif "when" in q:
+            on = q["when"] == when
+        else:
+            on = q.get("category") == (category or "") and not when
+        return f"<a class='evchip{' on' if on else ''}' href='/events{('?' + qs) if qs else ''}'>{html.escape(label)}</a>"
+    chips = ("<div class='evchips'>" + chip("All", category="", when="") + chip("This weekend", when="weekend")
+             + chip("Puja & religious", category="puja") + chip("Garba & dandiya", category="garba")
+             + chip("Festivals", category="festival") + chip("Concerts", category="concert")
+             + chip("Workshops & classes", category="workshop") + chip("Dance", category="dance") + "</div>")
+    head = (f"<nav class='crumbs'><a href='/'>Home</a> › Events</nav>"
+            f"<div class='evhead'><div><h1>{html.escape(h1)}</h1>"
+            f"<p class='muted'>Festivals, pujas, garba, concerts, classes and community gatherings — "
+            f"<a href='/chat'>ask {html.escape(settings.assistant_name)}</a> what's on near you.</p></div>"
+            "<div><a class='btn btn-primary' href='/post'>Post your event poster — free</a> "
+            "<a class='btn btn-ghost' href='/board'>Community board</a></div></div>" + chips)
     if not rows:
-        body = (f"<h1>{html.escape(h1)}</h1><p class='muted'>No upcoming events listed yet — "
-                f"<a href='/chat'>ask the assistant</a> or check back soon. Organizers: publish a "
-                f"public calendar (.ics) and our agents pick it up automatically.</p>"
-                "<p><a class='btn btn-primary' href='/post'>📮 Post your event poster — free</a></p>")
+        body = (EV_CSS + head + "<div class='evempty'><b>No events match yet.</b><p class='muted'>Try another filter, "
+                "or post a poster for an event you know about — it's up in a minute.</p></div>" + _events_by_city())
         return _page(f"{h1} · {settings.platform_name}", "Upcoming Indian-American festivals and events.",
-                    body, canonical=canon)
+                     body, canonical=canon)
 
-    cards, graph = "", []
     try:
         from .. import posters as _posters
         by_event = _posters.for_events(rows)
     except Exception:
         _posters, by_event = None, {}
+    groups: dict[str, list[str]] = {}
+    order: list[str] = []
+    graph = []
     for r in rows:
-        loc = ", ".join(x for x in (r.get("venue_name"), r.get("city"), r.get("state")) if x)
-        cat = f" <span class='feat'>{html.escape(r['category'])}</span>" if r.get("category") else ""
-        link = f"<a href='{html.escape(r['website'])}' rel='nofollow'>details</a>" if r.get("website") else ""
+        st = _local(r.get("start_at"), r.get("state"))
+        day_key = st.strftime("%A, %B ") + str(st.day) if hasattr(st, "strftime") else "Upcoming"
+        if day_key not in groups:
+            groups[day_key] = []
+            order.append(day_key)
+        venue = (r.get("venue_name") or "").split(",")[0].strip()
+        place = " · ".join(x for x in (venue, ", ".join(y for y in (r.get("city"), r.get("state")) if y)) if x)
+        time_s = st.strftime("%I:%M %p").lstrip("0") if hasattr(st, "strftime") and (st.hour or st.minute) else ""
         post = by_event.get(r["id"])
-        thumb = ""
+        href = r.get("website") or ""
+        img = None
         if post:
-            page = html.escape(_posters.path_for(post))
-            link = f"<a href='{page}'>See the poster &amp; details →</a>"
-            if post.get("image_path"):
-                thumb = (f"<a href='{page}' style='float:right;margin:0 0 8px 14px'><img src='"
-                         f"{html.escape(_posters.thumb_src(post))}' alt='' loading='lazy' style='width:96px;height:128px;"
-                         "object-fit:cover;border-radius:10px;border:1px solid var(--line)'></a>")
-            r = {**r, "website": _posters.url_for(post)}
-        cards += (f"<div class='lc' style='overflow:hidden'>{thumb}<div class='meta'>{html.escape(_when(_local(r.get('start_at'), r.get('state'))))}</div>"
-                  f"<h3>{html.escape(r['name'])}{cat}</h3>"
-                  + (f"<div class='meta'>📍 {html.escape(loc)}</div>" if loc else "")
-                  + (f"<p>{html.escape((r.get('description') or '')[:200])}</p>" if r.get("description") else "")
-                  + (f"<div class='meta'>{link}</div>" if link else "") + "</div>")
+            href = _posters.path_for(post)
+            img = _posters.thumb_src(post) if post.get("image_path") else None
+        if not img:
+            img = images.event_image(r)
+        desc = (r.get("description") or "").strip()
+        if desc.lower().startswith((r.get("name") or "").lower()[:25].lower()) and " event " in desc[:160].lower():
+            desc = ""                                     # generated filler ("X is a puja event at …")
+        cat = (r.get("category") or "").title()
+        mon = st.strftime("%b") if hasattr(st, "strftime") else ""
+        dnum = str(st.day) if hasattr(st, "strftime") else ""
+        thumb = (f"<span class='ev-img'><img src='{html.escape(img)}' alt='' loading='lazy'></span>" if img else "")
+        inner = (f"<span class='ev-date'><b>{dnum}</b><span>{mon}</span></span>{thumb}"
+                 f"<span class='ev-body'><b>{html.escape(r['name'])}</b>"
+                 f"<span class='ev-meta'>{(html.escape(time_s) + ' · ') if time_s else ''}{html.escape(place)}</span>"
+                 + (f"<span class='ev-desc'>{html.escape(desc[:150])}{'…' if len(desc) > 150 else ''}</span>" if desc else "")
+                 + (f"<span class='ev-cat'>{html.escape(cat)}</span>" if cat else "")
+                 + ("<span class='ev-poster'>Poster</span>" if post else "")
+                 + "</span>")
+        tag = "a" if href else "div"
+        attr = (f" href='{html.escape(href)}'" + ("" if post else " rel='nofollow noopener' target='_blank'")) if href else ""
+        groups[day_key].append(f"<{tag} class='evcard'{attr}>{inner}</{tag}>")
         ev = {"@type": "Event", "name": r["name"]}
         if hasattr(r.get("start_at"), "isoformat"):
             ev["startDate"] = r["start_at"].isoformat()
         if hasattr(r.get("end_at"), "isoformat"):
             ev["endDate"] = r["end_at"].isoformat()
         if r.get("venue_name") or r.get("city"):
-            ev["location"] = {"@type": "Place", "name": r.get("venue_name") or r.get("city"),
+            ev["location"] = {"@type": "Place", "name": venue or r.get("city"),
                               "address": ", ".join(x for x in (r.get("address_full"), r.get("city"),
                                                                r.get("state")) if x)}
-        if r.get("website"):
-            ev["url"] = r["website"]
+        if href:
+            ev["url"] = href if href.startswith("http") else _base() + href
         graph.append(ev)
 
+    days_html = "".join(f"<h2 class='evday'>{html.escape(k)}</h2><div class='evlist'>{''.join(groups[k])}</div>"
+                        for k in order)
     jsonld = json.dumps({"@context": "https://schema.org", "@graph": graph})
-    body = (f"<nav class='crumbs'><a href='/browse'>Browse</a> › Events</nav>"
-            f"<h1>{html.escape(h1)}</h1>"
-            f"<p class='muted'>{len(rows)} upcoming · festivals, garba, concerts, pujas and more. "
-            f"<a href='/chat'>Ask {html.escape(settings.assistant_name)}</a> what's on near you.</p>"
-            "<p><a class='btn btn-primary' href='/post'>📮 Post your event poster — free</a> "
-            "<a class='btn btn-ghost' href='/board'>Community board</a></p>"
-            f"{cards}{_events_by_city()}")
+    body = (EV_CSS + head + f"<p class='muted'>{len(rows)} upcoming</p>" + days_html + _events_by_city())
     return _page(f"{h1} · {settings.platform_name}",
                  f"Upcoming Indian-American festivals & events in {where} — dates, venues, details.",
                  body, jsonld=jsonld, canonical=canon)
@@ -1124,7 +1195,7 @@ def events_page(request: Request) -> HTMLResponse:
 # -------------------------------------------------------------- crawler files
 def sitemap(request: Request) -> Response:
     base = _base()
-    urls = [f"{base}/", f"{base}/browse", f"{base}/explore", f"{base}/events", f"{base}/festivals",
+    urls = [f"{base}/", f"{base}/chat", f"{base}/browse", f"{base}/events", f"{base}/festivals",
             f"{base}/today", f"{base}/questions", f"{base}/movies", f"{base}/deals", f"{base}/employers", f"{base}/insights",
             f"{base}/for-business", f"{base}/for-agents", f"{base}/submit", f"{base}/about",
             f"{base}/privacy", f"{base}/terms", f"{base}/contact", f"{base}/faq"]

@@ -35,9 +35,8 @@ def test_palette_is_defined_once_for_light_and_dark():
     # --brand-fill is the deeper saffron that white text can sit on (see tests/test_contrast.py).
     assert "--brand:#e07a22" in css and "--accent:#1b7f4f" in css
     assert "--brand-fill:#b4530f" in css and "--on-brand:#fff" in css
-    # dark exists in both forms: OS preference (guarded) and explicit choice
-    assert '@media (prefers-color-scheme: dark)' in css
-    assert ':root:not([data-theme="light"])' in css
+    # light by default; dark only when the visitor picks it (no automatic OS-dark)
+    assert '@media (prefers-color-scheme: dark)' not in css
     assert ':root[data-theme="dark"]' in css
     # colour-scheme is declared so form controls/scrollbars follow the theme
     assert "color-scheme:light" in css and "color-scheme:dark" in css

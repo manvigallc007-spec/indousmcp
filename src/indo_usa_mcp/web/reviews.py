@@ -112,13 +112,18 @@ def _profile_html(v: str, prof: dict) -> str:
     raw = hj.get("raw") if isinstance(hj, dict) else None
     if raw:
         rows = []
+        import re as _re
         for part in raw.split(";"):
             part = part.strip()
             if not part:
                 continue
-            d, _, t = part.partition(" ")
-            label = _DAY_NAMES.get(d, d)
-            rows.append(f"<div><b>{html.escape(label)}</b> {html.escape('Closed' if t.strip() == 'off' else t.strip())}</div>")
+            m = _re.match(r"^([A-Za-z]{2}(?:[-,][A-Za-z]{2})*)\s+(.+)$", part)
+            if not m:
+                rows.append(f"<div>{html.escape(part)}</div>")
+                continue
+            label = _re.sub(r"[A-Za-z]{2}", lambda x: _DAY_NAMES.get(x.group(0), x.group(0)), m.group(1)).replace("-", "–")
+            t = m.group(2).strip()
+            rows.append(f"<div><b>{html.escape(label)}</b> {html.escape('Closed' if t == 'off' else t.replace('-', '–'))}</div>")
         out.append("<h2 style='margin-top:22px'>Hours</h2><div class='hoursg'>" + "".join(rows) + "</div>")
     items = prof.get("menu_items") or []
     if items or prof.get("menu_url"):
@@ -148,7 +153,7 @@ def _profile_html(v: str, prof: dict) -> str:
 
 _PROFILE_CSS = """<style>
 .hoursg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 14px;font-size:15px}
-.hoursg b{display:inline-block;width:40px}
+.hoursg b{display:inline-block;min-width:84px}
 .menu{display:grid;gap:6px;max-width:640px}
 .menu .mi{display:flex;justify-content:space-between;gap:12px;border-bottom:1px dashed var(--line);padding:6px 0}
 .menu .mi small{display:block;color:var(--muted);font-size:13px}
@@ -325,6 +330,85 @@ def _listing_posters_html(v: str, listing_id: int, name: str) -> str:
             + _posts.poster_tiles(rows, row=True))
 
 
+def _pretty_phone(raw: str) -> str:
+    d = "".join(ch for ch in raw or "" if ch.isdigit())
+    if len(d) == 11 and d.startswith("1"):
+        d = d[1:]
+    return f"({d[:3]}) {d[3:6]}-{d[6:]}" if len(d) == 10 else raw
+
+
+def actions_save(v: str, listing_id: int, request: Request) -> str:
+    from . import cards as _cards
+    email = portal_email(request) or ""
+    return _cards.save_button(v, listing_id, saved=bool(email and accounts.is_saved(email, v, listing_id)),
+                              email=email, back=f"/listing/{v}/{listing_id}")
+
+
+def _similar_html(v: str, r: dict) -> str:
+    """'Similar businesses nearby': same category, same city (else state), best-rated first."""
+    from . import cards as _cards
+    from .. import hours as _hours
+    cols = ("id, name, address_full, city, state, lat, lng, phone, website, description, tags, languages, is_claimed, "
+            "rating, rating_count, community_rating, community_rating_count, photo_url, hours_json, "
+            "(is_featured AND (featured_until IS NULL OR featured_until > now())) AS is_featured")
+    rows: list[dict] = []
+    try:
+        table = verticals._table(v)
+        for where, params in ((["lower(city) = lower(%s)", "state = %s"], [r.get("city"), r.get("state")]),
+                              (["state = %s"], [r.get("state")])):
+            if not all(params):
+                continue
+            rows = db.query(f"SELECT {cols} FROM {table} WHERE deleted_at IS NULL AND is_active AND id <> %s AND "
+                            + " AND ".join(where) + " ORDER BY coalesce(community_rating, rating, 0) DESC, "
+                            "(photo_url IS NOT NULL) DESC LIMIT 4", [r["id"], *params])
+            if rows:
+                break
+    except Exception:
+        rows = []
+    if not rows:
+        return ""
+    _hours.annotate(rows)
+    where = r.get("city") or r.get("state") or ""
+    return (f"<section class='lp-sec lp-similar'><h2>Similar {html.escape(_label(v).lower())} near {html.escape(where)}</h2>"
+            + _cards.cards_grid(rows, v) + "</section>")
+
+
+_LP_CSS = """
+ .lp-head{display:grid;grid-template-columns:168px minmax(0,1fr);gap:22px;align-items:center;margin:8px 0 18px}
+ .lp-media{width:168px;height:168px;border-radius:var(--r-xl);overflow:hidden;box-shadow:var(--shadow-2);background:var(--panel-2)}
+ .lp-title h1{margin:6px 0 6px;font-size:clamp(26px,3.6vw,36px);line-height:1.15;letter-spacing:-.02em}
+ .lp-meta{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:14.5px;margin-bottom:8px}
+ .lp-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:26px;align-items:start}
+ .lp-side{position:sticky;top:84px;display:flex;flex-direction:column;gap:14px}
+ .lp-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px;box-shadow:var(--shadow-1)}
+ .lp-contact{display:flex;flex-direction:column;gap:8px}
+ .lp-btn{display:flex;align-items:center;gap:10px;border:1px solid var(--line-2);border-radius:var(--r-md);padding:11px 14px;
+   color:var(--ink);font-weight:700;text-decoration:none;background:var(--panel)}
+ .lp-btn:hover{border-color:var(--brand);color:var(--brand-strong);text-decoration:none}
+ .lp-btn.lp-primary{background:var(--brand-fill);border-color:var(--brand-fill);color:var(--on-brand);justify-content:center}
+ .lp-btn.lp-wa{color:var(--accent-ink);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+ .lp-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px}
+ .lp-addr{color:var(--muted);font-size:13.5px;margin:4px 0 0}
+ .lp-map{padding:0;overflow:hidden} .lp-map .imap{margin:0} .lp-map .imap summary{padding:10px 14px}
+ .lp-claim p{margin:6px 0 10px;font-size:14px}
+ .lp-sec{margin:26px 0} .lp-sec h2{font-size:21px;margin:0 0 10px;letter-spacing:-.01em}
+ .lp-main>.lp-sec:first-child{margin-top:0}
+ .lp-similar{margin-top:10px}
+ .lp-bar{display:none}
+ @media(max-width:900px){.lp-grid{grid-template-columns:1fr}.lp-side{position:static;order:-1}.lp-contact{display:none}}
+ @media(max-width:760px){
+   .lp-head{grid-template-columns:96px minmax(0,1fr);gap:14px}.lp-media{width:96px;height:96px}
+   .lp-bar{display:flex;position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom));z-index:55;
+     background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -2px 12px rgba(0,0,0,.08)}
+   .lp-bar a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;font-size:12px;font-weight:700;
+     color:var(--ink-2);text-decoration:none}
+   .lp-bar a.lp-primary{color:var(--brand-strong)}
+   body{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+   .dost-fab{display:none}
+ }
+"""
+
+
 def listing_page(request: Request) -> HTMLResponse:
     v = request.path_params["vertical"]
     if v == "events":                          # events are date-based + agent-managed -> calendar
@@ -407,53 +491,85 @@ def listing_page(request: Request) -> HTMLResponse:
     actions += _cards.save_button(v, listing_id, saved=bool(_email and accounts.is_saved(_email, v, listing_id)),
                                   email=_email, back=f"/listing/{v}/{listing_id}")
     from . import images as _images
+    from .. import hours as _hours
     _src, _stock = _images.photo_or_stock(r, v)
-    hero_img = (f"<div class='lhero-media'><img src='{html.escape(_src)}' alt='{html.escape(r['name'])}' "
-                f"onerror='this.parentNode.remove()'>"
-                + ("<span class='stock-note'>Representative photo</span>" if _stock else "") + "</div>"
-                if _src else f"<div class='lhero-media nophoto' style='--c:var(--cat-{v})'>{_cic(v, 44)}</div>")
     if ok == "message":
         banner = "<div class='banner ok'>✓ Your message was sent to the business.</div>"
+    _open = _hours.is_open(_hours.structured_of(prof.get("hours_json"))) if prof else None
+    status = ("<span class='opennow'>" + _ic('clock', 14) + " Open now</span>" if _open is True else
+              "<span class='closednow'>" + _ic('clock', 14) + " Closed now</span>" if _open is False else "")
+    head_media = f"<div class='lp-media' style='--c:var(--cat-{v})'>{_images.media_html(_src, r['name'], v, size='lg')}</div>"
+    wa = "".join(ch for ch in (prof.get("whatsapp") or "") if ch.isdigit())
+    # contact card (right column) -- the primary actions, always one tap away
+    contact = "<div class='lp-card lp-contact'>"
+    if r.get("phone"):
+        contact += (f"<a class='lp-btn lp-primary trk' data-k='call' href='tel:{html.escape(r['phone'])}'>{_ic('phone', 17)}"
+                    f"<span>Call {html.escape(_pretty_phone(r['phone']))}</span></a>")
+    if wa:
+        contact += (f"<a class='lp-btn lp-wa trk' data-k='call' href='https://wa.me/{wa}' target='_blank' rel='noopener'>"
+                    f"{_ic('message', 17)}<span>WhatsApp</span></a>")
+    if directions:
+        contact += (f"<a class='lp-btn trk' data-k='directions' href='{directions}' target='_blank' rel='noopener'>"
+                    f"{_ic('navigation', 17)}<span>Directions</span></a>")
+    if r.get("website"):
+        contact += (f"<a class='lp-btn trk' data-k='website' href='{html.escape(r['website'])}' rel='nofollow' target='_blank'>"
+                    f"{_ic('external', 17)}<span>Website</span></a>")
+    contact += f"<a class='lp-btn' href='#message'>{_ic('mail', 17)}<span>Message the business</span></a>"
+    contact += f"<div class='lp-row'>{actions_save(v, listing_id, request)}{share_html(f'/listing/{v}/{listing_id}', r['name'] + ' on ' + settings.platform_name)}</div>"
+    if addr:
+        contact += f"<p class='lp-addr'>{_ic('map-pin', 15)} {html.escape(addr)}</p>"
+    contact += "</div>"
+    claim = ("" if r.get("is_claimed") else
+             f"<div class='lp-card lp-claim'><b>{_ic('shield-check', 16)} Is this your business?</b>"
+             "<p class='muted'>Claim it free to update hours, photos and menu, reply to reviews and get customer messages.</p>"
+             f"<a class='btn btn-primary' href='/claim/start/{v}/{listing_id}'>Claim this listing</a></div>")
+    side = (contact
+            + "<div class='lp-card lp-map'>" + mapview.render([r | {"vertical": v}], v, title=f"Map of {r['name']}",
+                                                          height=220, collapsed=False) + "</div>"
+            + claim)
+    main = (
+        _offers_html(v, listing_id)
+        + photos_mod.gallery_html(v, listing_id, r["name"])
+        + "<section class='lp-sec'><h2>About</h2>"
+        + (f"<p>{html.escape(ai.get('description') or r.get('description') or '')}</p>"
+           if (ai.get("description") or r.get("description")) else "")
+        + (f"<p class='langs'>{_ic('globe', 15)} {html.escape(tr['speaks'])}: {html.escape(', '.join(r['languages']))}</p>"
+           if r.get("languages") else "")
+        + _features_html(r) + _trust_html(r, prof_pct) + "</section>"
+        + (_PROFILE_CSS + _profile_html(v, prof) if prof else "")
+        + _listing_posters_html(v, listing_id, r["name"])
+        + f"<section class='lp-sec'><h2>{html.escape(tr['community_reviews'])}</h2>"
+        + (f"<div class='banner'>💬 {html.escape(ai['review_summary'])}</div>" if ai.get("review_summary") else "")
+        + _aspects_html(ai) + _reviews_html(items, tr) + _form_html(v, listing_id, tr) + "</section>"
+        + "<div id='message'>" + _addbiz.message_form(v, listing_id, r, portal_email(request) or '') + "</div>"
+        + _suggest_form(v, listing_id))
+    # phones: a fixed action bar (Call / WhatsApp / Directions / Message), above the tab bar
+    bar = "<nav class='lp-bar' aria-label='Contact'>"
+    if r.get("phone"):
+        bar += f"<a class='trk lp-primary' data-k='call' href='tel:{html.escape(r['phone'])}'>{_ic('phone', 18)}<span>Call</span></a>"
+    if wa:
+        bar += f"<a class='trk' data-k='call' href='https://wa.me/{wa}' target='_blank' rel='noopener'>{_ic('message', 18)}<span>WhatsApp</span></a>"
+    if directions:
+        bar += f"<a class='trk' data-k='directions' href='{directions}' target='_blank' rel='noopener'>{_ic('navigation', 18)}<span>Directions</span></a>"
+    bar += f"<a href='#message'>{_ic('mail', 18)}<span>Message</span></a></nav>"
     body = (
-        _CSS.replace('<style>', '<style>' + photos_mod.CSS)
+        _CSS.replace('<style>', '<style>' + photos_mod.CSS + _LP_CSS)
         + f"<nav class='crumbs'><a href='/browse'>{html.escape(tr['browse'])}</a> › "
         + f"<a href='/browse/{v}'>{html.escape(label)}</a>"
         + (f" › <a href='/browse/{v}/{html.escape((r.get('state') or '').lower())}/{html.escape((r.get('city') or '').lower().replace(' ', '-'))}'>{html.escape(r['city'])}</a>" if r.get("city") and r.get("state") else "")
         + f" › {html.escape(r['name'])}</nav>"
         + banner
-        + f"<section class='lhero'>{hero_img}<div class='lhero-body'>"
+        + f"<section class='lp-head'>{head_media}<div class='lp-title'>"
         + f"<span class='vtag'>{_cic(v, 13)} {html.escape(label)}</span>"
         + f"<h1>{html.escape(r['name'])}</h1>"
-        + (f"<div class='lhero-rate'>{_cards.rating_html(r, tr)}</div>" if (r.get('community_rating') or r.get('rating')) else "")
+        + "<div class='lp-meta'>"
+        + (_cards.rating_html(r, tr) if (r.get('community_rating') or r.get('rating')) else "<span class='muted'>No ratings yet</span>")
+        + status + (f"<span class='muted'>{_ic('map-pin', 14)} {html.escape(loc)}</span>" if loc else "") + "</div>"
         + (f"<div class='bc-badges'>{badges}</div>" if badges else "")
-        + (f"<p class='lmeta'>{_ic('map-pin', 15)} {html.escape(addr)}</p>" if addr else "")
-        + (f"<p class='lmeta'>{_ic('phone', 15)} <a class='trk' data-k='call' href='tel:{html.escape(r['phone'])}'>"
-           f"{html.escape(r['phone'])}</a></p>" if r.get("phone") else "")
-        + f"<div class='bc-actions lhero-actions'>{actions}"
-        + share_html(f"/listing/{v}/{listing_id}", f"{r['name']} on {settings.platform_name}") + "</div>"
-        + (f"<p class='muted' style='font-size:13px;margin:8px 0 0'><a href='/claim/start/{v}/{listing_id}'>{_ic('shield-check', 13)} Own this business? Claim it →</a></p>"
-           if not r.get("is_claimed") else "")
         + "</div></section>"
-        + _offers_html(v, listing_id)
-        + photos_mod.gallery_html(v, listing_id, r["name"])
-        + mapview.render([r | {"vertical": v}], v, title=f"Map of {r['name']}",
-                         height=300, collapsed=False)
-        + _trust_html(r, prof_pct)
-        + (f"<p>{html.escape(ai.get('description') or r.get('description') or '')}</p>"
-           if (ai.get("description") or r.get("description")) else "")
-        + (f"<p class='langs'>🗣 {html.escape(tr['speaks'])}: {html.escape(', '.join(r['languages']))}</p>"
-           if r.get("languages") else "")
-        + _features_html(r)
-        + (_PROFILE_CSS + _profile_html(v, prof) if prof else "")
-        + _listing_posters_html(v, listing_id, r["name"])
-        + f"<h2 style='margin-top:26px'>{html.escape(tr['community_reviews'])}</h2>"
-        + (f"<div class='banner'>💬 {html.escape(ai['review_summary'])}</div>"
-           if ai.get("review_summary") else "")
-        + _aspects_html(ai)
-        + _reviews_html(items, tr)
-        + _form_html(v, listing_id, tr)
-        + _addbiz.message_form(v, listing_id, r, portal_email(request) or '')
-        + _suggest_form(v, listing_id)
+        + f"<div class='lp-grid'><div class='lp-main'>{main}</div><aside class='lp-side'>{side}</aside></div>"
+        + _similar_html(v, r)
+        + bar
         # Real per-listing analytics: a human view beacon on load + tap beacons on call/website/
         # directions (sendBeacon so it survives navigation). Feeds the owner's dashboard metrics.
         + f"<script>(function(){{var v='{v}',id={listing_id};"

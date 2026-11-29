@@ -498,7 +498,7 @@ def test_whatsapp_signature_and_linking(env, monkeypatch):
 def test_chat_page_script_keeps_escaped_newlines(env):
     # the chat template is a plain Python string: a "\n" inside a JS string literal must stay escaped
     # or the whole chat script fails to parse (found by loading the page in a real browser)
-    page = client.get("/").text
+    page = client.get("/chat").text
     assert r"(d.question?'\n\n'+d.question:'')" in page
     assert 'id="flyerbtn"' in page and "image/heic" in page
 
@@ -507,9 +507,9 @@ def test_posting_is_visible_everywhere_even_before_vision_is_set_up(monkeypatch)
     # the user couldn't find the option: it must not depend on the Gemini key being configured
     monkeypatch.setattr(settings, "llm_provider", "groq")
     monkeypatch.setattr(settings, "llm_fallback_api_key", "")
-    home = client.get("/").text
+    home = client.get("/chat").text
     assert 'id="flyerbtn"' in home and "Post a poster" in home
-    for path in ("/events", "/explore", "/post"):
+    for path in ("/events", "/", "/post"):
         assert "href='/post'" in client.get(path).text, path
     page = client.get("/post").text
     assert "Drop your poster here" in page
@@ -643,20 +643,20 @@ def test_events_explore_and_chat_link_to_poster_pages(env):
     assert path in events and posters.thumb_src(p) in events and posters.thumb_src(p).endswith('.t.webp')
     from indo_usa_mcp.web import home
     home._CACHE.clear()
-    explore = client.get("/explore").text
+    explore = client.get("/").text
     assert "New community posters" in explore and path in explore
-    chat = client.get("/").text
+    chat = client.get("/chat").text
     assert "New community posters" in chat and path in chat
-    assert "href='/board'" in client.get("/explore").text                # menu entry
+    assert "href='/board'" in client.get("/").text                       # menu entry
 
 
 def test_event_times_show_in_local_time_everywhere(env):
     _trust()
     p = posters.process(OWNER, _png())["post"]          # 7:00 PM in Edison, NJ (stored as UTC)
-    assert "07:00 PM" in client.get("/events?state=NJ").text
+    assert "7:00 PM" in client.get("/events?state=NJ").text
     from indo_usa_mcp.web import home
     home._CACHE.clear()
-    assert "7:00 PM" in client.get("/explore").text
+    assert "7:00 PM" in client.get("/").text
     out = assistant._events_reply("garba events in Edison NJ", {}, None)
     card = [c for c in out["cards"] if c["name"] == p["title"]][0]
     assert any("7:00 PM" in f for f in card["features"])

@@ -48,6 +48,6 @@ def test_transcribe_endpoint(monkeypatch):
 
 def test_chat_page_wires_recording_fallback(monkeypatch):
     monkeypatch.setattr(settings, "stt_groq_api_key", "gsk_test")
-    t = TestClient(app).get("/").text
+    t = TestClient(app).get("/chat").text
     assert "const STT_ON=true" in t and "function recordVoice()" in t and "/chat/transcribe" in t
     assert "gsk_test" not in t                                   # the key never reaches the page

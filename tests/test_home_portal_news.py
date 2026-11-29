@@ -13,14 +13,14 @@ _client = TestClient(app)
 
 # --------------------------------------------------------------- portal
 def test_homepage_renders_portal_below_hero():
-    html = _client.get("/explore").text
-    assert "class='hero'" in html and "Find Indian America" in html        # dashboard hero + search
+    html = _client.get("/").text
+    assert "class='hero'" in html and "Find trusted Indian businesses" in html  # portal hero + search
     assert "class='hsearch" in html and "name='where'" in html             # What + Where
-    assert "catgrid2" in html and "/browse/restaurants" in html            # category tiles
+    assert "icatgrid" in html and "/browse/restaurants" in html            # category icon grid
     assert "Own an Indian business?" in html and "/add-business" in html   # owner banner
     assert "/insights" in html and "/employers" in html and "/leaderboard" in html
-    chat = _client.get("/").text                                            # the chat links to /explore
-    assert 'class="cstrips"' not in chat and "/explore" in chat
+    chat = _client.get("/chat").text                                        # the chat links home
+    assert 'class="cstrips"' not in chat and "href=\"/\"" in chat
 
 
 # --------------------------------------------------------------- news module

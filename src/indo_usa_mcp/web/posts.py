@@ -671,6 +671,9 @@ def public_page(request: Request) -> Response:
     canon = posters.path_for(p)
     if request.url.path != canon:
         return RedirectResponse(canon, status_code=301)
+    from .. import analytics
+    if p["status"] == "live" and not analytics.is_bot(request.headers.get("user-agent")):
+        analytics.log_post_view(p["id"])
     ended = p["status"] == "expired"
     noindex = ended and p.get("ended_at") is not None and p["ended_at"] < posters._now() - dt.timedelta(days=90)
     kind_lbl = kind_label(p["kind"], long=True)

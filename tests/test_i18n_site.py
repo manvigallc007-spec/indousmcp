@@ -127,7 +127,7 @@ def test_the_mobile_tab_bar_follows_the_language():
     c.get("/lang/te?next=/browse")
     t = c.get("/browse").text
     bar = t[t.index("class='tabbar"):]
-    assert "అడగండి" in bar and "అన్వేషించండి" in bar      # Ask + Explore, translated
+    assert "అడగండి" in bar and "హోమ్" in bar              # Ask + Home, translated
     assert "డీల్స్" in bar
 
 

@@ -141,8 +141,7 @@ MORE_MENU: list[tuple[str, str, str]] = [
     ("/about", "info", "nav_about"), ("/faq", "message", "nav_faq"), ("/contact", "mail", "nav_contact"),
 ]
 PRIMARY: list[tuple[str | None, str, str, object]] = [
-    ("/", "message", "nav_ask_dost", None),
-    ("/explore", "sparkles", "nav_explore", None),
+    ("/chat", "message", "nav_ask_dost", None),
     ("/browse", "layout", "nav_businesses", "cats"),
     ("/deals", "ticket", "nav_deals", None),
     ("/events", "calendar", "nav_events", None),
@@ -153,7 +152,7 @@ PRIMARY: list[tuple[str | None, str, str, object]] = [
 
 # Mobile tab bar: the five thumb-reach destinations the user chose.
 TABS: list[tuple[str, str, str]] = [            # (icon, i18n key, href)
-    ("message", "nav_ask", "/"), ("sparkles", "nav_explore", "/explore"), ("ticket", "nav_deals", "/deals"),
+    ("home", "nav_home", "/"), ("message", "nav_ask", "/chat"), ("ticket", "nav_deals", "/deals"),
     ("heart", "nav_saved", "/account/saved"), ("user", "nav_account", "/account"),
 ]
 
@@ -285,7 +284,7 @@ def header_html(active: str = "", *, search: bool = True, compact: bool = False,
             "<div class='hsearch-gap'></div>"
             "<div class='hdr-actions'>"
             f"{extra}"
-            f"<a class='hbtn ghost explore-btn' href='/explore'>{icon('sparkles', 16)}<span>{_esc(i18n.tr('nav_explore'))}</span></a>"
+            f"<a class='hbtn ghost explore-btn' href='/'>{icon('home', 16)}<span>{_esc(i18n.tr('nav_home'))}</span></a>"
             f"{_lang_menu(active)}{theme_toggle()}{_account_menu()}"
             f"<a class='hbtn ghost post-btn' href='/post'>{icon('upload', 16)}<span>{_esc(i18n.tr('nav_post_poster'))}</span></a>"
             f"<a class='hbtn cta' href='/add-business'>{icon('plus', 16)}<span>{_esc(i18n.tr('nav_add_business'))}</span></a>"
@@ -582,8 +581,7 @@ def page(title: str, body: str, *, desc: str = "", canonical: str = "", image: s
 <meta property="og:image" content="{_esc(img)}">{dims}<meta property="og:site_name" content="{plat}">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="{_esc(img)}">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#b4530f" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#b4530f">
 {head_tags()}{analytics_tag()}{head}
 <script>if('serviceWorker' in navigator){{window.addEventListener('load',function(){{navigator.serviceWorker.register('/sw.js').catch(function(){{}})}})}}</script>
 {ld}

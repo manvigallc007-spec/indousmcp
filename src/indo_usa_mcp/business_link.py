@@ -87,6 +87,16 @@ def match(p: dict) -> dict | None:
     return best
 
 
+def find_existing(name: str | None, city: str | None, state: str | None, phone: str | None = None,
+                  website: str | None = None) -> dict | None:
+    """Is this business already listed? Same strong signals as poster matching (phone, website host,
+    or the same name in the same city). Used before a new listing is published."""
+    if not (name or "").strip():
+        return None
+    return match({"organizer": name, "title": name, "city": city, "state": state, "phone": phone,
+                  "website": website, "text_orig": ""})
+
+
 def suggest(p: dict) -> dict:
     """Store the match on the poster (once). If the poster's owner already owns it, link straight away."""
     from . import ownership, posters

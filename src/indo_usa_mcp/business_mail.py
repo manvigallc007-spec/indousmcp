@@ -80,6 +80,15 @@ def digest_text(email: str) -> str | None:
             lines.append(f"  {msgs} unread message(s): {_base()}/portal/listing/{v}/{lid}#messages")
         if new_reviews:
             lines.append(f"  {new_reviews} new review(s) — reply in one tap: {_base()}/portal/listing/{v}/{lid}#reviews")
+        try:
+            pids = [r["id"] for r in db.query(
+                "SELECT id FROM posts WHERE listing_vertical = %s AND listing_id = %s AND status = 'live'", (v, lid))]
+            pv = sum(analytics.post_views(pids, 7).values()) if pids else 0
+        except Exception:
+            pv = 0
+        if pv:
+            any_activity = True
+            lines.append(f"  {pv} views of your posters")
         if s["pct"] < 100 and s.get("next_key"):
             lines.append(f"  Next step: {_NEXT_EN.get(s['next_key'], 'complete your profile')} "
                          f"({s['pct']}% complete): {_base()}/account/business/{v}/{lid}/complete")

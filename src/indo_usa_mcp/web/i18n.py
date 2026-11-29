@@ -52,7 +52,7 @@ _T: dict[str, dict[str, str]] = {
     "nav_board": {"en": "Community board", "hi": "सामुदायिक बोर्ड", "te": "కమ్యూనిటీ బోర్డ్"},
     "nav_post_poster": {"en": "Post a poster", "hi": "पोस्टर लगाएँ", "te": "పోస్టర్ పెట్టండి"},
     "nav_explore": {"en": "Explore", "hi": "एक्सप्लोर", "te": "అన్వేషించండి"},
-    "nav_ask_dost": {"en": "Ask Dost", "hi": "दोस्त से पूछें", "te": "దోస్త్‌ను అడగండి"},
+    "nav_ask_dost": {"en": "Ask Dost", "hi": "Dost से पूछें", "te": "Dostను అడగండి"},
     "nav_all_categories": {"en": "All categories", "hi": "सभी श्रेणियाँ", "te": "అన్ని వర్గాలు"},
     "nav_community": {"en": "Community", "hi": "समुदाय", "te": "కమ్యూనిటీ"},
     "nav_movies": {"en": "Movies", "hi": "फ़िल्में", "te": "సినిమాలు"},
