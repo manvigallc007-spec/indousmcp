@@ -468,6 +468,24 @@ class Settings(BaseSettings):
     # "elevenlabs") for natural Hindi/Telugu narration. The chat page reads this value, so wiring a
     # server-side /chat/tts route is a pure addition — no UI rework. Keys live in env only, never code.
     tts_provider: str = "browser"
+    # Speech-to-text for phones without in-browser recognition (iPhone/Safari, Firefox): the page records
+    # a short clip and Groq's free Whisper turns it into text (English, Hindi, Telugu ...). Uses
+    # STT_GROQ_API_KEY, else the main LLM key when LLM_PROVIDER=groq. Blank -> keyboard-mic tip only.
+    stt_groq_api_key: str = ""
+    stt_model: str = "whisper-large-v3-turbo"
+    stt_max_seconds: int = 20
+
+    @property
+    def stt_key(self) -> str:
+        if self.stt_groq_api_key:
+            return self.stt_groq_api_key
+        if "groq.com" in (self.llm_base_url or "") and self.llm_api_key not in ("", "ollama"):
+            return self.llm_api_key
+        return ""
+
+    @property
+    def stt_enabled(self) -> bool:
+        return bool(self.stt_key)
 
     # MCP server transport
     # "stdio" for local clients (Claude Desktop), "streamable-http" for a hosted service.

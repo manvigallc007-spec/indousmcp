@@ -463,6 +463,7 @@ __TABBAR__
 __SHELLJS__
 <script>
 const ICON=__ICONS__, COLOR=__COLORS__;
+const STT_ON=__STT__, STT_MAX=__STTMAX__;  // server speech-to-text for iPhone/Safari & Firefox
 const TTS_PROVIDER="__TTS__";  // "browser" today; a paid native-voice provider can hook in via speak()
 const log=document.getElementById('log'), thread=document.getElementById('thread'), ta=document.getElementById('q');
 const WELCOME=thread.innerHTML;
@@ -540,10 +541,38 @@ async function ensureMic(){
    var s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(function(t){t.stop();});}
    return true;}catch(e){return false;}
 }
+// ---- recorded voice (iPhone/Safari, Firefox): record a short clip -> server Whisper -> text -------
+let recState=null;
+function canRecord(){return STT_ON&&window.MediaRecorder&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia;}
+function recMime(){var c=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg'];
+  for(var i=0;i<c.length;i++){try{if(MediaRecorder.isTypeSupported(c[i]))return c[i];}catch(e){}}return '';}
+async function recordVoice(){
+  const mic=document.getElementById('mic');
+  if(recState){recState.stop();return;}                       // second tap = done, send it
+  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}
+  catch(e){fillBot(addBot(),micError('not-allowed'),[]);return;}
+  const mt=recMime();let rec;try{rec=mt?new MediaRecorder(stream,{mimeType:mt}):new MediaRecorder(stream);}
+  catch(e){stream.getTracks().forEach(t=>t.stop());fillBot(addBot(),keyboardMicTip(),[]);return;}
+  const chunks=[];const ph=ta.placeholder;
+  rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data);};
+  const timer=setTimeout(function(){if(recState)recState.stop();},STT_MAX*1000);
+  recState={stop:function(){try{rec.stop();}catch(e){}}};
+  if(mic)mic.classList.add('rec');ta.placeholder='🎙️ Listening… tap 🎤 again when you’re done';
+  rec.onstop=function(){clearTimeout(timer);recState=null;stream.getTracks().forEach(t=>t.stop());
+    if(mic)mic.classList.remove('rec');ta.placeholder='✍️ Turning your voice into text…';
+    const blob=new Blob(chunks,{type:(rec.mimeType||mt||'audio/webm')});
+    const fd=new FormData();fd.append('audio',blob,'voice');fd.append('lang',lang||'en');
+    fetch('/chat/transcribe',{method:'POST',body:fd}).then(r=>r.json()).then(function(d){ta.placeholder=ph;
+      if(d.ok&&d.text){ta.value=d.text;submitForm(new Event('submit'));}
+      else fillBot(addBot(),'🎤 '+(d.message||'I didn’t catch that.')+' '+keyboardMicTip(),[]);})
+     .catch(function(){ta.placeholder=ph;fillBot(addBot(),keyboardMicTip(),[]);});};
+  try{rec.start();}catch(e){recState=null;clearTimeout(timer);stream.getTracks().forEach(t=>t.stop());
+    if(mic)mic.classList.remove('rec');ta.placeholder=ph;fillBot(addBot(),keyboardMicTip(),[]);}
+}
 async function startMic(){
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!window.isSecureContext){fillBot(addBot(),'🎤 Voice needs a secure (https) connection — you can still type.',[]);return;}
- if(!SR||isIOS()){fillBot(addBot(),keyboardMicTip(),[]);return;}   // unsupported / iPhone -> keyboard mic
+ if(!SR||isIOS()){if(canRecord()){recordVoice();return;}fillBot(addBot(),keyboardMicTip(),[]);return;}   // iPhone -> record + Whisper
  // Request the mic FIRST, directly in the click — this is what pops the browser's permission
  // prompt (the 🔒 / mic icon). Don't await anything before it or the gesture can be lost (Safari).
  if(!(await ensureMic())){fillBot(addBot(),micError('not-allowed'),[]);return;}
@@ -1023,6 +1052,7 @@ def chat_page(request: Request) -> HTMLResponse:
         "__ICONS__": json.dumps(_CAT_ICON, ensure_ascii=False),
         "__COLORS__": json.dumps(_CAT_COLOR),
         "__TTS__": html.escape(settings.tts_provider),
+        "__STT__": "true" if settings.stt_enabled else "false", "__STTMAX__": str(int(settings.stt_max_seconds)),
         "__KEYWORDS__": html.escape(_KEYWORDS),
         "__GA__": analytics_tag(),
         "__THEMEHEAD__": head_tags(), "__THEMEBTN__": theme_toggle(),
@@ -1250,6 +1280,33 @@ async def chat_contribute(request: Request) -> JSONResponse:
                         status_code=400)
 
 
+_STT_ERR = {"disabled": "Voice isn't switched on here yet.", "empty": "I didn't hear anything — try again.",
+            "too_long": "That was a bit long — keep it under 20 seconds.", "no_speech": "I didn't catch that — try again.",
+            "busy": "Voice is busy right now — try again in a minute.", "unavailable": "Voice isn't working right now.",
+            "limit": "That's a lot of voice messages — please type for a little while."}
+
+
+async def chat_transcribe(request: Request) -> JSONResponse:
+    """POST multipart 'audio' (+ 'lang') -> {"ok", "text"}. Free Groq Whisper; throttled per visitor."""
+    from starlette.concurrency import run_in_threadpool
+    from .. import stt
+    from .security import record_attempt, throttle_ip, too_many_attempts
+    key = "stt:" + throttle_ip(request)
+    if too_many_attempts(key, limit=40, window=3600.0):
+        return JSONResponse({"ok": False, "error": "limit", "message": _STT_ERR["limit"]}, status_code=429)
+    record_attempt(key)
+    form = await request.form()
+    f = form.get("audio")
+    if f is None or not hasattr(f, "read"):
+        return JSONResponse({"ok": False, "error": "empty", "message": _STT_ERR["empty"]}, status_code=400)
+    data = await f.read(stt.MAX_BYTES + 1)
+    res = await run_in_threadpool(stt.transcribe, data, getattr(f, "content_type", "") or "audio/webm",
+                                  str(form.get("lang") or "en"))
+    if not res.get("ok"):
+        res["message"] = _STT_ERR.get(res.get("error"), "Voice isn't working right now.")
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
 async def chat_flyer(request: Request) -> JSONResponse:
     """In-chat flyer upload: extract, then hand off to the SAME review form the portal upload uses --
     deliberately NOT a multi-turn conversation (see the flyer-upload plan's clarify-UX decision)."""
@@ -1288,4 +1345,5 @@ routes = [
     Route("/chat/stream", chat_stream, methods=["POST"]),
     Route("/chat/contribute", chat_contribute, methods=["POST"]),
     Route("/chat/flyer", chat_flyer, methods=["POST"]),
+    Route("/chat/transcribe", chat_transcribe, methods=["POST"]),
 ]

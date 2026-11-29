@@ -183,9 +183,23 @@ def _run_search(args: dict, filters: dict | None = None, geo: dict | None = None
                                     lng=point[1] if point else None)
 
     res = _do(city, state)
-    # If we narrowed to a specific city and found nothing, widen to its state (covers suburbs).
-    if auto_city and not res.get("results") and state:
-        res = _do(None, state)
+    # Nothing in that exact town (common for lawyers, CPAs, realtors in smaller suburbs): widen to the
+    # NEAREST matches -- ranked by distance from the town -- within its state, then anywhere. Applies
+    # whether the city came from the text or from the LLM's tool call, and says so in the result.
+    if city and not res.get("results"):
+        here = _city_point(city, state)
+        asked = city
+        if here:
+            point = here
+        if state:
+            res = _do(None, state)
+        if not res.get("results") and here:
+            res = _do(None, None)
+        if res.get("results"):
+            where = f"in {state}" if state and not any(
+                (r.get("state") or "").upper() != state.upper() for r in res["results"]) else "nearby"
+            res = {**res, "widened_from": asked,
+                   "note": f"No exact match in {asked} — these are the nearest {where}, closest first."}
         city = None
 
     rows = res.get("results", [])
@@ -464,7 +478,13 @@ def _results_for_llm(res: dict) -> str:
             "open-now" if r.get("open_now") else "") if f)
         lines.append(
             f"- [{r.get('vertical')}] {r.get('name')} ({loc}) "
-            f"{('· ' + r['phone']) if r.get('phone') else ''} {flags}".strip())
+            f"{('· ' + r['phone']) if r.get('phone') else ''} "
+            f"{('· ' + str(round(r['distance_miles'])) + ' mi away') if r.get('distance_miles') is not None else ''} "
+            f"{flags}".strip())
+    if res.get("note"):
+        # Tell the user plainly that these are not in the town they named (never pretend they are).
+        return (f"NOTE: {res['note']} Say this to the user in one short sentence before listing them.\n"
+                + "\n".join(lines))
     return "\n".join(lines)
 
 
@@ -777,6 +797,9 @@ def _search_reply(messages: list[dict], geo: dict | None, filters: dict | None) 
     extra = (" Showing the top 6 — tap “show more”, or narrow by area, “open now”, or veg."
              if n > 6 else
              " Tap a card to call, visit, or map it — or name an area to narrow it down.")
+    if res.get("note"):
+        return {"reply": f"{res['note']}{extra}", "cards": cards, "provider": "search",
+                "suggest_add": _suggest_add(query)}
     return {"reply": f"{lead} for “{query}”.{extra}", "cards": cards, "provider": "search"}
 
 
