@@ -419,6 +419,37 @@ def search_events_by_text(
     return event_queries.search_events_by_text(query, city=city, state=state, limit=limit, offset=offset)
 
 
+# --------------------------------------------------------------- community posters
+@mcp.tool()
+def search_community_posts(
+    query: str = "", city: str | None = None, state: str | None = None, kind: str | None = None,
+    category: str | None = None, limit: int = 10,
+) -> dict[str, Any]:
+    """Search LIVE community posters people posted in the last few days: events, classes, business
+    promotions and community notices (rooms for rent, jobs, lost & found). Matches English and the
+    poster's original language (Hindi, Telugu, Tamil, Gujarati, ...).
+
+    `kind`: event | class | promo | notice. `category`: festival, garba, music, puja, dance, workshop,
+    kids, sports, networking, promotion, notice. Each result has title, dates, place, phone, the
+    poster image and a public `url` to cite. Event and class posters ALSO appear in get_indian_events.
+    """
+    from . import posters
+    rows = posters.search(query, city=city, state=state, kind=kind, category=category, limit=limit)
+    return {"count": len(rows), "results": [posters.public_dict(r) for r in rows]}
+
+
+@mcp.tool()
+def get_community_post(post_id: int) -> dict[str, Any]:
+    """One community poster by id (from search_community_posts), including its original-language text."""
+    from . import posters
+    p = posters.find(post_id)
+    if not p:
+        return {"error": "not_found", "post_id": post_id}
+    out = posters.public_dict(p)
+    out["text_original"] = p.get("text_orig")
+    return out
+
+
 # --------------------------------------------------------------- apparel & jewelry
 @mcp.tool()
 def get_indian_apparel(

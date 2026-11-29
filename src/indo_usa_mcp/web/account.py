@@ -121,11 +121,14 @@ def login_get(request: Request) -> HTMLResponse:
         + captcha_field() +
         "<button type='submit' class='btn btn-ghost' style='width:100%'>Send sign-in link</button></form></details>"
         f"<p class='muted' style='margin-top:16px'>New here? <a href='/signup{'?next=' + quote(nxt, safe='/?=&') if nxt else ''}'>Create a free account</a></p>")
-    return shell.page(i18n.tr("nav_sign_in"), f"<div class='card'>{body}</div>", width="card", noindex=True,
-                      css=_AUTH_CSS, active="/login")
+    return shell.page(i18n.tr("nav_sign_in"), f"<div class='card'>{body}</div>{onetap_html(nxt)}", width="card",
+                      noindex=True, css=_AUTH_CSS, active="/login")
 
 
 async def login_post(request: Request) -> HTMLResponse:
+    from .security import record_attempt, too_many_attempts
+    if too_many_attempts(f"login:{_ip(request)}", limit=10, window=300.0):
+        return _page("Sign in", _SLOW_DOWN, status=429)
     form = await request.form()
     email = (form.get("email") or "").strip().lower()
     nxt = (form.get("next") or "").strip()
@@ -133,6 +136,7 @@ async def login_post(request: Request) -> HTMLResponse:
         request.session["next"] = nxt
     u = check_login(email, form.get("password") or "")
     if not u:
+        record_attempt(f"login:{_ip(request)}")             # only failures count toward the lockout
         return RedirectResponse(f"/login?err=bad{'&next=' + quote(nxt, safe='/?=&') if nxt else ''}", status_code=303)
     if not u.get("email_verified"):
         from .portal import _send_or_show
@@ -165,11 +169,13 @@ def signup_get(request: Request) -> HTMLResponse:
         "<span>I agree to the <a href='/terms' target='_blank'>Terms</a> &amp; <a href='/privacy' target='_blank'>Privacy Policy</a>.</span></label>"
         "<button type='submit'>Create account</button></form>"
         f"<p class='muted' style='margin-top:14px'>Already have an account? <a href='/login{'?next=' + quote(nxt, safe='/?=&') if nxt else ''}'>Sign in</a></p>")
-    return shell.page("Create account", f"<div class='card'>{body}</div>", width="card", noindex=True,
-                      css=_AUTH_CSS, active="/signup")
+    return shell.page("Create account", f"<div class='card'>{body}</div>{onetap_html(nxt)}", width="card",
+                      noindex=True, css=_AUTH_CSS, active="/signup")
 
 
 async def signup_post(request: Request) -> HTMLResponse:
+    if _throttled(request, "signup"):
+        return _page("Create account", _SLOW_DOWN, status=429)
     form = await request.form()
     email = (form.get("email") or "").strip().lower()
     pw = form.get("password") or ""
@@ -206,6 +212,8 @@ async def signup_post(request: Request) -> HTMLResponse:
 
 # ------------------------------------------------------------------------------- magic link
 async def link_post(request: Request) -> HTMLResponse:
+    if _throttled(request, "link", limit=6):
+        return _page("Sign-in link", _SLOW_DOWN, status=429)
     form = await request.form()
     email = (form.get("email") or "").strip().lower()
     nxt = (form.get("next") or "").strip()
@@ -338,6 +346,78 @@ def _ensure_user(email: str) -> None:
         pass
 
 
+# ------------------------------------------------------------------------------- Google One Tap
+def onetap_html(nxt: str = "") -> str:
+    """Google's one-tap "Continue as …" prompt (free, Google Identity Services). Empty unless Google
+    sign-in is configured. Google posts the signed ID token to /auth/google/onetap."""
+    if not settings.google_oauth_enabled:
+        return ""
+    base = settings.public_web_url.rstrip("/")
+    q = f"?next={quote(nxt, safe='/')}" if nxt.startswith("/") and not nxt.startswith("//") else ""
+    return ("<script src='https://accounts.google.com/gsi/client' async></script>"
+            f"<div id='g_id_onload' data-client_id='{esc(settings.google_oauth_client_id)}' "
+            f"data-login_uri='{esc(base)}/auth/google/onetap{esc(q)}' data-auto_prompt='true' "
+            "data-itp_support='true' data-context='signin' data-cancel_on_tap_outside='false'></div>")
+
+
+def _google_id_token_email(token: str) -> str | None:
+    """Verify a One Tap ID token with Google's tokeninfo endpoint (no crypto library needed)."""
+    import time as _t
+    import httpx
+    try:
+        r = httpx.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": token}, timeout=10.0)
+        if r.status_code != 200:
+            return None
+        info = r.json()
+    except Exception:
+        return None
+    if info.get("aud") != settings.google_oauth_client_id:
+        return None
+    if info.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+        return None
+    if str(info.get("email_verified")).lower() != "true":
+        return None
+    try:
+        if int(info.get("exp") or 0) < int(_t.time()):
+            return None
+    except ValueError:
+        return None
+    email = (info.get("email") or "").strip().lower()
+    return email if _EMAIL_OK(email) else None
+
+
+async def google_onetap(request: Request) -> RedirectResponse:
+    if not settings.google_oauth_enabled:
+        return RedirectResponse("/login", status_code=303)
+    form = await request.form()
+    cookie = request.cookies.get("g_csrf_token") or ""
+    body_tok = form.get("g_csrf_token") or ""
+    if not cookie or cookie != body_tok:                      # Google's double-submit CSRF check
+        return RedirectResponse("/login?err=state", status_code=303)
+    email = _google_id_token_email(form.get("credential") or "")
+    if not email:
+        return RedirectResponse("/login?err=google", status_code=303)
+    _ensure_user(email)
+    return _signin(request, email)
+
+
+def _ip(request: Request) -> str:
+    return (request.client.host if request.client else "?") or "?"
+
+
+def _throttled(request: Request, bucket: str, limit: int = 10) -> bool:
+    from .security import record_attempt, too_many_attempts
+    key = f"{bucket}:{_ip(request)}"
+    if too_many_attempts(key, limit=limit, window=300.0):
+        return True
+    record_attempt(key)
+    return False
+
+
+_SLOW_DOWN = ("<h2 class='err'>Too many attempts</h2><p>Please wait a few minutes and try again.</p>"
+              "<p><a href='/login'>&#8592; Back</a></p>")
+
+
 def logout(request: Request) -> RedirectResponse:
     request.session.pop("owner_email", None)
     return RedirectResponse("/", status_code=303)
@@ -386,6 +466,7 @@ _ACCT_CSS = """
 def _tabs(active: str, saved_n: int, biz_n: int, msgs_n: int = 0) -> str:
     items = [("/account", "layout", "Overview", 0), ("/account/saved", "heart", i18n.tr("nav_saved"), saved_n),
              ("/account/business", "building", i18n.tr("nav_my_businesses"), biz_n if not msgs_n else msgs_n),
+             ("/account/posts", "calendar", "My posters", 0),
              ("/account/settings", "bell", "Alerts & settings", 0)]
     return "<nav class='tabs' aria-label='Account'>" + "".join(
         f"<a href='{h}'{' class=on' if h == active else ''}>{icon(ic, 16)}{esc(lbl)}"
@@ -537,7 +618,7 @@ def account_business(request: Request) -> HTMLResponse:
     else:
         content = (f"<div class='ob'>{cards_html}</div>{pending_html}"
                    f"<p style='margin-top:18px'><a class='btn btn-ghost' href='/add-business'>{icon('plus', 16)}Add another business</a> "
-                   f"<a class='btn btn-ghost' href='/portal/flyer'>{icon('upload', 16)}Upload a flyer</a></p>")
+                   f"<a class='btn btn-ghost' href='/post'>{icon('upload', 16)}Post a poster</a></p>")
     body = _head(email, prof) + _tabs("/account/business", saved_n, biz_n, total_msgs) + banner + content
     return shell.page(i18n.tr("nav_my_businesses"), body, noindex=True, css=_ACCT_CSS, active="/account/business")
 
@@ -586,9 +667,37 @@ def account_settings(request: Request) -> HTMLResponse:
            if settings.web_push_enabled else "") +
         f"<label>Digest frequency</label><select name='digest_freq'>{freq_opts}</select>"
         "<p><button type='submit' class='btn btn-primary' style='margin-top:12px'>Save preferences</button></p></form>"
+        + _whatsapp_html(email) +
         "<p class='muted' style='margin-top:22px;font-size:13.5px'><a href='/portal/forgot'>Change password</a> · "
         f"<a href='/logout'>{esc(i18n.tr('nav_sign_out'))}</a></p></div>")
     return shell.page("Alerts & settings", body, noindex=True, css=_ACCT_CSS, active="/account/settings")
+
+
+def _whatsapp_html(email: str) -> str:
+    """Link a WhatsApp number so posters sent from it land in this account."""
+    if not settings.whatsapp_enabled:
+        return ""
+    from ..channels import whatsapp
+    st = whatsapp.link_code_for(email)
+    num = esc(settings.whatsapp_display_number or "our WhatsApp number")
+    if st.get("linked"):
+        inner = (f"<p>Linked: <b>+{esc(st['e164'])}</b>. WhatsApp a poster photo to <b>{num}</b> and it's posted to "
+                 "this account.</p><form method='post' action='/account/whatsapp/unlink'>"
+                 "<button class='btn btn-ghost'>Unlink</button></form>")
+    else:
+        inner = (f"<p>Send <b>LINK {esc(st['code'])}</b> to <b>{num}</b> on WhatsApp (code works for 30 minutes). "
+                 "After that, just WhatsApp us your posters.</p>")
+    return ("<div style='margin-top:22px'><h2 style='font-size:18px;margin:0 0 6px'>"
+            f"{icon('phone', 18)} Post posters by WhatsApp</h2>{inner}</div>")
+
+
+async def whatsapp_unlink(request: Request) -> RedirectResponse:
+    email, resp = _require(request)
+    if resp:
+        return resp
+    from ..channels import whatsapp
+    whatsapp.unlink(email)
+    return RedirectResponse("/account/settings?ok=1", status_code=303)
 
 
 # ------------------------------------------------------------------------------- legacy redirects
@@ -608,11 +717,13 @@ routes = [
     Route("/auth/facebook/callback", facebook_callback, methods=["GET"]),
     Route("/portal/google", google_login, methods=["GET"]),            # registered Google redirect URI stays
     Route("/portal/google/callback", google_callback, methods=["GET"]),
+    Route("/auth/google/onetap", google_onetap, methods=["POST"]),
     Route("/logout", logout, methods=["GET"]),
     Route("/account", account_home, methods=["GET"]),
     Route("/account/saved", account_saved, methods=["GET"]),
     Route("/account/business", account_business, methods=["GET"]),
     Route("/account/settings", account_settings, methods=["GET"]),
+    Route("/account/whatsapp/unlink", whatsapp_unlink, methods=["POST"]),
     # the old doors all lead to the one new one
     Route("/portal/login", _redir("/login"), methods=["GET"]),
     Route("/portal/register", _redir("/signup"), methods=["GET"]),

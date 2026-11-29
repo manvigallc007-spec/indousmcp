@@ -1,0 +1,740 @@
+"""Community posters on the web: the /post upload page, one public page per poster (with Event
+structured data for Google, a calendar file, map, share buttons), the owner's "My posters", the
+one-click extend link from the reminder email, and Admin -> Posters. The logic lives in posters.py.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import json
+import time
+from urllib.parse import quote
+
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.routing import Route
+
+from .. import db, posters
+from ..config import settings
+from . import shell
+from .auth import portal_email, require_admin, verify_captcha
+from .common import admin_page, captcha_field, esc, share_html, state_select
+
+_ERR = {
+    "needs_login": "Please sign in to post a poster.",
+    "vision_unavailable": "Poster reading isn't switched on yet — please check back soon.",
+    "disabled": "Posting is switched off right now.",
+    "daily_limit": "You've reached today's limit of new posters — please try again tomorrow.",
+    "live_limit": "You already have the maximum number of posters up. End one in My posters first.",
+    "unsupported_type": "Please choose a JPG, PNG, WEBP or HEIC photo, or a 1-page PDF.",
+    "file_too_large": "That file is too large (max {mb} MB).",
+    "image_too_small": "That image is too small to read — please use a larger photo.",
+    "image_too_large": "That image is too large to process.",
+    "not_an_image": "That file couldn't be opened as an image or PDF.",
+    "empty": "That file was empty.",
+    "pdf_unsupported": "PDF posters aren't supported on this server yet — please upload a photo.",
+    "extraction_failed": "I couldn't read that poster. Please try a clearer, straight-on photo.",
+    "not_found": "That poster wasn't found.",
+}
+
+
+def err_text(code: str | None) -> str:
+    return _ERR.get(code or "", "Sorry, that didn't work.").format(mb=settings.max_upload_mb)
+
+
+def _json_post(p: dict) -> dict:
+    """What the browser needs to show the preview / edit card."""
+    tz = posters._tz(p.get("state"))
+    s, e = p.get("start_at"), p.get("end_at")
+    return {
+        "id": p["id"], "status": p["status"], "kind": p["kind"], "category": p["category"],
+        "title": p.get("title") or "", "description": p.get("description") or "",
+        "title_orig": p.get("title_orig") or "", "lang": p.get("lang") or "en",
+        "start_date": s.astimezone(tz).date().isoformat() if s else "",
+        "start_time": s.astimezone(tz).strftime("%H:%M") if s and s.astimezone(tz).time() != dt.time(0) else "",
+        "end_date": e.astimezone(tz).date().isoformat() if e else "",
+        "recurrence": p.get("recurrence") or "", "online": bool(p.get("online")),
+        "venue": p.get("venue") or "", "address": p.get("address") or "", "city": p.get("city") or "",
+        "state": p.get("state") or "", "phone": p.get("phone") or "", "website": p.get("website") or "",
+        "organizer": p.get("organizer") or "", "missing": list(p.get("missing") or []),
+        "image": f"/uploads/{p['image_path']}" if p.get("image_path") else "",
+        "url": posters.path_for(p) if p["status"] in ("live", "expired") else "",
+        "expires": p["expires_at"].astimezone(tz).strftime("%a %b %d") if p.get("expires_at") else "",
+    }
+
+
+def result_json(res: dict, status: int = 200) -> JSONResponse:
+    if not res.get("ok"):
+        code = res.get("error")
+        return JSONResponse({"ok": False, "error": code, "message": err_text(code)},
+                            status_code=401 if code == "needs_login" else 400 if status == 200 else status)
+    p = res["post"]
+    return JSONResponse({"ok": True, "status": p["status"], "message": res.get("message"),
+                         "question": res.get("question"), "ask": res.get("ask"), "post": _json_post(p),
+                         "url": posters.path_for(p) if p["status"] == "live" else None})
+
+
+# =============================================================================== upload API
+async def _read_upload(request: Request) -> bytes | None:
+    form = await request.form()
+    f = form.get("poster") or form.get("image") or form.get("file")
+    if f is None or not hasattr(f, "read"):
+        return None
+    return await f.read()
+
+
+async def upload_api(request: Request) -> JSONResponse:
+    """POST multipart 'poster' -> read + decide. Used by /post and by Dost's chat."""
+    email = portal_email(request)
+    if not email:
+        return result_json({"ok": False, "error": "needs_login"})
+    data = await _read_upload(request)
+    if not data:
+        return result_json({"ok": False, "error": "empty"})
+    channel = "chat" if request.query_params.get("from") == "chat" else "web"
+    return result_json(posters.process(email, data, channel=channel))
+
+
+async def answer_api(request: Request) -> JSONResponse:
+    email = portal_email(request)
+    if not email:
+        return result_json({"ok": False, "error": "needs_login"})
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    text = str(body.get("text") or "")[:500]
+    return result_json(posters.answer(int(request.path_params["id"]), email, text))
+
+
+async def save_api(request: Request) -> Response:
+    """The preview/edit form. JSON in/out from the /post page; a plain form post redirects."""
+    email = portal_email(request)
+    if not email:
+        return result_json({"ok": False, "error": "needs_login"})
+    is_json = "application/json" in (request.headers.get("content-type") or "")
+    if is_json:
+        try:
+            raw = await request.json()
+        except Exception:
+            raw = {}
+    else:
+        raw = dict(await request.form())
+        raw["online"] = raw.get("online") in ("on", "1", "true")
+    pid = int(request.path_params["id"])
+    res = posters.update_fields(pid, email, raw)
+    if is_json:
+        return result_json(res)
+    return RedirectResponse(f"/account/posts?saved={pid}", status_code=303)
+
+
+# =============================================================================== /post page
+_CSS = """
+ .pz{border:2px dashed var(--line-2);border-radius:var(--r-lg,16px);padding:34px 18px;text-align:center;
+   background:var(--panel);cursor:pointer;transition:border-color .15s,background .15s}
+ .pz.drag{border-color:var(--brand);background:var(--brand-tint)}
+ .pz h2{margin:6px 0 4px;font-size:22px}
+ .pz .big{font-size:42px;line-height:1}
+ .pz .btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+ .pz input{display:none}
+ .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;margin:18px 0}
+ .steps div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14px;color:var(--ink-2)}
+ .steps b{display:block;color:var(--ink);margin-bottom:2px}
+ .prog{height:6px;border-radius:99px;background:var(--panel-2);overflow:hidden;margin:14px 0 4px}
+ .prog i{display:block;height:100%;width:0;background:var(--brand);transition:width .3s}
+ .pv{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:20px;align-items:start;margin-top:18px}
+ @media(max-width:760px){.pv{grid-template-columns:1fr}}
+ .pv img{width:100%;border-radius:12px;border:1px solid var(--line)}
+ .pv form{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+ .pv form .full{grid-column:1/-1}
+ @media(max-width:520px){.pv form{grid-template-columns:1fr}}
+ .pv label{font-size:13px;color:var(--muted);margin-top:6px;display:block}
+ .pv .miss input,.pv .miss select{border-color:var(--danger,#c0392b);background:var(--danger-tint,#fdecea)}
+ .pv .miss label::after{content:' — needed';color:var(--danger,#c0392b);font-weight:700}
+ .msg{padding:12px 14px;border-radius:12px;margin:12px 0;background:var(--panel-2)}
+ .msg.ok{background:var(--ok-tint,#e8f6ee)}
+ .msg.err{background:var(--danger-tint,#fdecea)}
+ .chans{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:14px;color:var(--ink-2)}
+ .chans span{background:var(--panel-2);border-radius:99px;padding:6px 12px}
+"""
+
+_JS = r"""
+(function(){
+const zone=document.getElementById('pz'),inp=document.getElementById('pf'),cam=document.getElementById('pc'),
+  out=document.getElementById('pout'),prog=document.getElementById('prog');
+if(!zone)return;
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+['dragenter','dragover'].forEach(e=>zone.addEventListener(e,ev=>{ev.preventDefault();zone.classList.add('drag');}));
+['dragleave','drop'].forEach(e=>zone.addEventListener(e,ev=>{ev.preventDefault();zone.classList.remove('drag');}));
+zone.addEventListener('drop',ev=>{const f=ev.dataTransfer.files&&ev.dataTransfer.files[0];if(f)send(f);});
+zone.addEventListener('click',ev=>{if(ev.target.tagName!=='BUTTON')inp.click();});
+document.addEventListener('paste',ev=>{const it=[...(ev.clipboardData||{}).items||[]].find(i=>i.kind==='file');if(it)send(it.getAsFile());});
+[inp,cam].forEach(i=>i&&i.addEventListener('change',()=>{const f=i.files&&i.files[0];i.value='';if(f)send(f);}));
+function bar(p){prog.hidden=false;prog.firstChild.style.width=p+'%';}
+function send(file){
+  out.innerHTML='<div class="msg">Reading your poster… this takes a few seconds.</div>';bar(15);
+  let p=15;const t=setInterval(()=>{p=Math.min(90,p+7);bar(p);},700);
+  const fd=new FormData();fd.append('poster',file);
+  fetch('/post/upload',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{clearInterval(t);bar(100);
+    setTimeout(()=>prog.hidden=true,500);show(d);}).catch(()=>{clearInterval(t);prog.hidden=true;
+    out.innerHTML='<div class="msg err">That upload didn’t go through — please try again.</div>';});
+}
+const CATS=__CATS__,KINDS=__KINDS__,STATES=__STATES__;
+function opt(map,sel){return Object.entries(map).map(([k,v])=>`<option value="${k}"${k===sel?' selected':''}>${esc(v)}</option>`).join('');}
+function f(p,name,label,type,full){const miss=(p.missing||[]).includes(name==='start_date'?'date':name==='city'||name==='state'?'city':name);
+  return `<div class="${full?'full ':''}${miss?'miss':''}"><label>${label}</label><input name="${name}" type="${type||'text'}" value="${esc(p[name])}"></div>`;}
+function show(d){
+  if(!d.ok){out.innerHTML=`<div class="msg err">${esc(d.message)}</div>`+(d.error==='needs_login'?'<p><a class="btn btn-primary" href="/login?next=/post">Sign in</a></p>':'');return;}
+  const p=d.post,live=d.status==='live';
+  let head=`<div class="msg ${live?'ok':''}">${esc(d.message)}${d.question?'<br><b>'+esc(d.question)+'</b>':''}</div>`;
+  if(live)head+=`<p><a class="btn btn-primary" href="${esc(p.url)}">View your poster →</a> <a class="btn btn-ghost" href="/account/posts">My posters</a></p>`;
+  const stMiss=(p.missing||[]).includes('city');
+  out.innerHTML=head+`<div class="pv"><div>${p.image?`<img src="${esc(p.image)}" alt="Your poster">`:''}</div>
+  <form id="pe"><div class="full"><label>What is it?</label><select name="kind">${opt(KINDS,p.kind)}</select></div>
+  <div class="full"><label>Category</label><select name="category">${opt(CATS,p.category)}</select></div>
+  ${f(p,'title','Title','text',true)}
+  <div class="full"><label>Description</label><textarea name="description" rows="3">${esc(p.description)}</textarea></div>
+  ${f(p,'start_date','Date','date')}${f(p,'start_time','Time','time')}
+  <div><label>End date (optional)</label><input name="end_date" type="date" value="${esc(p.end_date)}"></div>
+  ${f(p,'recurrence','Repeats (classes)','text')}
+  <div class="full"><label><input type="checkbox" name="online" ${p.online?'checked':''}> Online / virtual</label></div>
+  ${f(p,'venue','Venue','text',true)}${f(p,'address','Address','text',true)}
+  ${f(p,'city','City','text')}<div class="${stMiss?'miss':''}"><label>State</label><select name="state"><option value="">—</option>${STATES.map(s=>`<option${s===p.state?' selected':''}>${s}</option>`).join('')}</select></div>
+  ${f(p,'phone','Phone','tel')}${f(p,'website','Website','url')}${f(p,'organizer','Organizer','text',true)}
+  <div class="full" style="margin-top:12px"><button type="submit" class="btn btn-primary">${live?'Save changes':'Publish'}</button></div></form></div>`;
+  document.getElementById('pe').addEventListener('submit',ev=>{ev.preventDefault();
+    const fd=new FormData(ev.target),o={};fd.forEach((v,k)=>o[k]=v);o.online=!!fd.get('online');
+    fetch('/post/'+p.id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)})
+      .then(r=>r.json()).then(show);});
+  out.scrollIntoView({behavior:'smooth',block:'start'});
+}
+})();
+"""
+
+_STATES = ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS",
+           "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC",
+           "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"]
+
+
+def _channels_html() -> str:
+    bits = ["<span>💬 Drop it into Dost's chat</span>"]
+    if settings.poster_inbox_enabled:
+        bits.append(f"<span>✉️ Email it to <b>{esc(settings.poster_inbox_address)}</b></span>")
+    if settings.whatsapp_enabled and settings.whatsapp_display_number:
+        bits.append(f"<span>🟢 WhatsApp it to <b>{esc(settings.whatsapp_display_number)}</b> "
+                    "(link your number in <a href='/account/settings'>settings</a>)</span>")
+    return "<div class='chans'>" + "".join(bits) + "</div>"
+
+
+def post_page(request: Request) -> HTMLResponse:
+    email = portal_email(request)
+    days = settings.posts_max_days
+    intro = (f"<h1>Post a poster</h1><p class='muted'>Drop in an event, class, business promotion or community "
+             f"notice. {esc(settings.assistant_name)} reads it, files it under the right category and city, and "
+             f"puts it up for {days} days — extend it another {days} days whenever you like.</p>")
+    steps = ("<div class='steps'><div><b>1 · Drop it in</b>Photo, screenshot or PDF. Any language.</div>"
+             "<div><b>2 · Check it</b>We fill in the date, place and details for you.</div>"
+             f"<div><b>3 · It's live</b>On {esc(settings.platform_name)}, in search and in "
+             f"{esc(settings.assistant_name)}'s answers.</div></div>")
+    if not email:
+        from .account import onetap_html
+        body = (intro + steps + "<div class='card' style='padding:20px;text-align:center'>"
+                "<p>Sign in (free) so you can extend, edit or end your posters later.</p>"
+                "<p><a class='btn btn-primary' href='/login?next=/post'>Sign in</a> "
+                "<a class='btn btn-ghost' href='/signup?next=/post'>Create an account</a></p></div>"
+                + onetap_html("/post"))
+        return shell.page("Post a poster", body, desc="Post your Indian community event, class or promotion "
+                          "free — just drop in the poster.", canonical="/post", css=_CSS, width="read")
+    if not posters.reading_enabled():
+        body = intro + ("<div class='msg err'>Poster reading isn't switched on yet on this server — please "
+                        "check back soon.</div>")
+        return shell.page("Post a poster", body, canonical="/post", css=_CSS, width="read")
+    accept = posters.ACCEPT_ATTR
+    zone = (f"<div class='pz' id='pz' role='button' tabindex='0' aria-label='Choose a poster file'>"
+            f"<div class='big'>🖼️</div><h2>Drop your poster here</h2>"
+            "<div class='muted'>or paste a screenshot · JPG, PNG, WEBP, HEIC or a 1-page PDF · "
+            f"up to {settings.max_upload_mb} MB</div>"
+            "<div class='btns'><button type='button' class='btn btn-primary' onclick=\"document.getElementById('pf').click()\">Choose file</button>"
+            "<button type='button' class='btn btn-ghost' onclick=\"document.getElementById('pc').click()\">📷 Take a photo</button></div>"
+            f"<input type='file' id='pf' accept='{accept}'><input type='file' id='pc' accept='image/*' capture='environment'>"
+            "</div><div class='prog' id='prog' hidden><i></i></div><div id='pout'></div>")
+    js = (_JS.replace("__CATS__", json.dumps(posters.CATEGORIES)).replace("__KINDS__", json.dumps(posters.KINDS))
+          .replace("__STATES__", json.dumps(_STATES)))
+    body = intro + zone + _channels_html() + steps + f"<script>{js}</script>"
+    return shell.page("Post a poster", body, canonical="/post", css=_CSS, width="read", noindex=False)
+
+
+# =============================================================================== public page
+def _fmt_when(p: dict) -> str:
+    tz = posters._tz(p.get("state"))
+    s, e = p.get("start_at"), p.get("end_at")
+    if not s:
+        return esc(p.get("recurrence") or "")
+    s_l = s.astimezone(tz)
+    out = f"{s_l:%A, %B} {s_l.day}, {s_l.year}"
+    if s_l.time() != dt.time(0):
+        out += " · " + s_l.strftime("%I:%M %p").lstrip("0")
+    if e:
+        e_l = e.astimezone(tz)
+        if e_l.date() != s_l.date():
+            out += f" – {e_l:%a %b} {e_l.day}"
+        elif e_l.time() not in (dt.time(23, 59), dt.time(0)):
+            out += " – " + e_l.strftime("%I:%M %p").lstrip("0")
+    if p.get("recurrence"):
+        out = f"{esc(p['recurrence'])} · from {out}"
+    return out
+
+
+def _phone(raw: str) -> str:
+    d = "".join(ch for ch in raw if ch.isdigit())
+    if len(d) == 11 and d.startswith("1"):
+        d = d[1:]
+    return f"({d[:3]}) {d[3:6]}-{d[6:]}" if len(d) == 10 else raw
+
+
+def _iso(d: dt.datetime | None) -> str | None:
+    return d.isoformat() if d else None
+
+
+def jsonld(p: dict) -> str:
+    url = posters.url_for(p)
+    img = posters.image_url(p)
+    if p["kind"] in ("event", "class"):
+        place: dict = ({"@type": "VirtualLocation", "url": p.get("website") or url} if p.get("online") else
+                       {"@type": "Place", "name": p.get("venue") or p.get("city") or "",
+                        "address": {"@type": "PostalAddress", "streetAddress": p.get("address") or "",
+                                    "addressLocality": p.get("city") or "", "addressRegion": p.get("state") or "",
+                                    "addressCountry": "US"}})
+        if not p.get("online") and p.get("lat") is not None:
+            place["geo"] = {"@type": "GeoCoordinates", "latitude": p["lat"], "longitude": p["lng"]}
+        data: dict = {
+            "@context": "https://schema.org", "@type": "Event", "name": p["title"], "url": url,
+            "description": p.get("description") or p["title"],
+            "startDate": _iso(p.get("start_at") or p.get("went_live_at")),
+            "endDate": _iso(p.get("end_at") or (p.get("expires_at") if p["kind"] == "class" else None)),
+            "eventStatus": "https://schema.org/EventScheduled",
+            "eventAttendanceMode": ("https://schema.org/OnlineEventAttendanceMode" if p.get("online")
+                                    else "https://schema.org/OfflineEventAttendanceMode"),
+            "location": place,
+        }
+        if img:
+            data["image"] = [img]
+        if p.get("organizer"):
+            data["organizer"] = {"@type": "Organization", "name": p["organizer"],
+                                 **({"url": p["website"]} if p.get("website") else {})}
+        if p.get("recurrence"):
+            data["eventSchedule"] = {"@type": "Schedule", "repeatFrequency": "P1W",
+                                     "description": p["recurrence"]}
+        if not data["endDate"]:
+            data.pop("endDate")
+    else:
+        data = {"@context": "https://schema.org", "@type": "WebPage", "name": p["title"], "url": url,
+                "description": p.get("description") or p["title"],
+                "datePublished": _iso(p.get("went_live_at")), "expires": _iso(p.get("expires_at"))}
+        if img:
+            data["primaryImageOfPage"] = {"@type": "ImageObject", "contentUrl": img}
+    crumbs = {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": "Home", "item": settings.public_web_url.rstrip("/") + "/"},
+        {"@type": "ListItem", "position": 2, "name": "Events" if p["kind"] in ("event", "class") else "Community posts",
+         "item": settings.public_web_url.rstrip("/") + ("/events" if p["kind"] in ("event", "class") else "/post")},
+        {"@type": "ListItem", "position": 3, "name": p["title"], "item": url}]}
+    return json.dumps([data, crumbs], ensure_ascii=False, default=str).replace("<", "\\u003c")
+
+
+_PAGE_CSS = """
+ .pp{padding-top:18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,380px);gap:26px;align-items:start}
+ @media(max-width:860px){.pp{grid-template-columns:1fr}.pp .poster{order:-1;max-width:440px}}
+ .pp .poster img{width:100%;height:auto;border-radius:14px;border:1px solid var(--line);background:var(--panel-2)}
+ .pp h1{margin:4px 0 6px;font-size:clamp(24px,4vw,34px);line-height:1.15}
+ .pp .chip{display:inline-block;background:var(--brand-tint);color:var(--brand-strong);border-radius:99px;
+   padding:3px 11px;font-size:13px;font-weight:700;margin-right:6px}
+ .pp .facts{display:grid;gap:10px;margin:16px 0}
+ .pp .facts div{display:flex;gap:10px;align-items:flex-start}
+ .pp .facts .k{flex:0 0 22px;text-align:center}
+ .pp .acts{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+ .pp .orig{white-space:pre-wrap;background:var(--panel-2);border-radius:12px;padding:12px 14px;font-size:15px}
+ .ended{background:var(--warn-tint,#fff4e0);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+ .ctc{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:14px;background:var(--panel)}
+ .ctc summary{cursor:pointer;font-weight:700}
+ .rel a{display:block;padding:8px 0;border-bottom:1px solid var(--line)}
+"""
+
+
+def public_page(request: Request) -> Response:
+    tail = request.path_params["slug"]
+    try:
+        pid = int(tail.rsplit("-", 1)[-1])
+    except ValueError:
+        return shell.page("Not found", "<h1>Poster not found</h1>", status=404, noindex=True)
+    p = posters.find(pid)
+    if not p:
+        return shell.page("Not found", "<h1>This poster isn't available</h1>"
+                          "<p><a href='/events'>See upcoming events</a></p>", status=404, noindex=True)
+    canon = posters.path_for(p)
+    if request.url.path != canon:
+        return RedirectResponse(canon, status_code=301)
+    ended = p["status"] == "expired"
+    noindex = ended and p.get("ended_at") is not None and p["ended_at"] < posters._now() - dt.timedelta(days=90)
+    kind_lbl = posters.KINDS.get(p["kind"], "")
+    cat_lbl = posters.CATEGORIES.get(p["category"], "")
+    where = ", ".join(x for x in (p.get("venue"), p.get("address"), p.get("city"), p.get("state")) if x)
+    facts = []
+    when = _fmt_when(p)
+    if when:
+        facts.append(f"<div><span class='k'>🗓</span><span>{when}</span></div>")
+    if p.get("online"):
+        facts.append("<div><span class='k'>💻</span><span>Online</span></div>")
+    if where:
+        maps = "https://www.google.com/maps/search/?api=1&query=" + quote(where)
+        facts.append(f"<div><span class='k'>📍</span><span>{esc(where)} · "
+                     f"<a href='{esc(maps)}' target='_blank' rel='noopener'>Directions</a></span></div>")
+    if p.get("organizer"):
+        facts.append(f"<div><span class='k'>👥</span><span>{esc(p['organizer'])}</span></div>")
+    if p.get("phone"):
+        facts.append(f"<div><span class='k'>📞</span><a href='tel:{esc(p['phone'])}'>{esc(_phone(p['phone']))}</a></div>")
+    if p.get("website"):
+        facts.append(f"<div><span class='k'>🔗</span><a href='{esc(p['website'])}' target='_blank' "
+                     f"rel='noopener nofollow ugc'>{esc(p['website'].split('://', 1)[-1][:60])}</a></div>")
+    acts = [share_html(canon, p["title"])]
+    if p["kind"] in ("event", "class") and p.get("start_at") and not ended:
+        acts.append(f"<a class='btn btn-ghost' href='/post/{p['id']}.ics'>📅 Add to calendar</a>")
+    contact = ""
+    if not ended:
+        sent = request.query_params.get("sent")
+        contact = ("<div class='msg ok'>✓ Message sent to the organizer.</div>" if sent else
+                   "<details class='ctc'><summary>✉️ Contact the organizer</summary>"
+                   f"<form method='post' action='/post/{p['id']}/contact'>"
+                   "<label>Your name</label><input name='name' required maxlength='80'>"
+                   "<label>Your email</label><input name='email' type='email' required>"
+                   "<label>Message</label><textarea name='body' rows='4' required maxlength='2000'></textarea>"
+                   + captcha_field() + "<button type='submit' class='btn btn-primary'>Send</button></form></details>")
+    orig = ""
+    if p.get("text_orig") and (p.get("lang") or "en") != "en":
+        orig = (f"<details style='margin-top:14px'><summary>Show the original text ({esc(p['lang'])})</summary>"
+                f"<div class='orig' lang='{esc(p['lang'])}'>{esc(p['text_orig'])}</div></details>")
+    ended_html = ("<div class='ended'><b>This has ended.</b> " + (
+        "See what's coming up below.</div>")) if ended else ""
+    related = posters.live(city=p.get("city"), state=p.get("state"), limit=6) if p.get("city") else []
+    related = [r for r in related if r["id"] != p["id"]][:5]
+    rel_html = ("<div class='rel' style='margin-top:20px'><h3>More near " + esc(p.get("city") or "you") + "</h3>"
+                + "".join(f"<a href='{esc(posters.path_for(r))}'>{esc(r['title'])}</a>" for r in related)
+                + "<a href='/events'>All upcoming events →</a></div>")
+    poster_img = (f"<div class='poster'><img src='/uploads/{esc(p['image_path'])}' alt='{esc(p['title'])} poster' "
+                  f"width='{p.get('image_w') or ''}' height='{p.get('image_h') or ''}'></div>"
+                  if p.get("image_path") else "<div></div>")
+    body = (
+        "<div class='pp'><div>" + ended_html +
+        f"<div><span class='chip'>{esc(kind_lbl)}</span><span class='chip'>{esc(cat_lbl)}</span></div>"
+        f"<h1>{esc(p['title'])}</h1>"
+        + (f"<div class='muted' lang='{esc(p.get('lang') or 'en')}'>{esc(p['title_orig'])}</div>" if p.get("title_orig") else "")
+        + (f"<p style='font-size:17px'>{esc(p.get('description') or '')}</p>" if p.get("description") else "")
+        + f"<div class='facts'>{''.join(facts)}</div><div class='acts'>{''.join(acts)}</div>"
+        + orig + contact + rel_html + "</div>" + poster_img + "</div>")
+    desc = (p.get("description") or p["title"])[:200]
+    if p.get("city"):
+        desc = f"{desc} — {p['city']}, {p.get('state') or ''}".strip()
+    return shell.page(p["title"], body, desc=desc, canonical=canon, image=posters.image_url(p) or "",
+                      jsonld=jsonld(p), noindex=noindex, css=_PAGE_CSS,
+                      active="/events" if p["kind"] in ("event", "class") else "")
+
+
+def ics(request: Request) -> Response:
+    p = posters.find(int(request.path_params["id"]))
+    if not p or not p.get("start_at"):
+        return Response("not found", status_code=404)
+    s = p["start_at"].astimezone(dt.timezone.utc)
+    e = (p.get("end_at") or (s + dt.timedelta(hours=3))).astimezone(dt.timezone.utc)
+
+    def x(v: str) -> str:
+        return (v or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+    loc = ", ".join(v for v in (p.get("venue"), p.get("address"), p.get("city"), p.get("state")) if v)
+    body = "\r\n".join([
+        "BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:-//{x(settings.platform_name)}//posters//EN", "BEGIN:VEVENT",
+        f"UID:post-{p['id']}@{settings.public_web_url.split('://')[-1].split('/')[0]}",
+        f"DTSTAMP:{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%SZ}", f"DTSTART:{s:%Y%m%dT%H%M%SZ}",
+        f"DTEND:{e:%Y%m%dT%H%M%SZ}", f"SUMMARY:{x(p['title'])}", f"DESCRIPTION:{x((p.get('description') or '') + ' ' + posters.url_for(p))}",
+        f"LOCATION:{x(loc)}", f"URL:{posters.url_for(p)}", "END:VEVENT", "END:VCALENDAR", ""])
+    return Response(body, media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename=\"{posters.slugify(p['title'])}.ics\""})
+
+
+_CONTACT_HITS: dict[str, list[float]] = {}
+
+
+async def contact(request: Request) -> Response:
+    """'Contact the organizer': the printed email stays private (Q24); we relay the message."""
+    p = posters.find(int(request.path_params["id"]))
+    if not p:
+        return Response("not found", status_code=404)
+    form = await request.form()
+    ip = (request.client.host if request.client else "?") or "?"
+    now = time.time()
+    hits = [t for t in _CONTACT_HITS.get(ip, []) if now - t < 3600]
+    if len(hits) >= 5 or not verify_captcha(form):
+        return shell.page("Try again", "<h1>Couldn't send that</h1><p>Please check the captcha and try again "
+                          "in a little while.</p>", status=429, noindex=True)
+    _CONTACT_HITS[ip] = hits + [now]
+    name = (form.get("name") or "").strip()[:80]
+    sender = (form.get("email") or "").strip()[:200]
+    text = (form.get("body") or "").strip()[:2000]
+    if "@" not in sender or not text:
+        return RedirectResponse(posters.path_for(p), status_code=303)
+    to = p.get("email") or p["owner_email"]
+    db.execute("INSERT INTO listing_messages (vertical, listing_id, sender_name, sender_email, body) "
+               "VALUES ('posts', %s, %s, %s, %s)", (p["id"], name, sender, text))
+    posters._send(to, f"Message about “{p['title']}” from {settings.platform_name}",
+                  f"{name} ({sender}) wrote about your poster {posters.url_for(p)}:\n\n{text}\n\n"
+                  f"Reply directly to {sender}.")
+    return RedirectResponse(posters.path_for(p) + "?sent=1", status_code=303)
+
+
+# =============================================================================== owner
+_MINE_CSS = """
+ .mine{display:grid;gap:12px}
+ .mine .it{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:14px;align-items:center;
+   border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--panel)}
+ @media(max-width:620px){.mine .it{grid-template-columns:64px minmax(0,1fr)}.mine .ops{grid-column:1/-1}}
+ .mine img{width:84px;height:84px;object-fit:cover;border-radius:10px;background:var(--panel-2)}
+ .mine .st{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;border-radius:99px;padding:2px 9px}
+ .st.live{background:var(--ok-tint,#e8f6ee);color:var(--ok,#1e7f4f)}
+ .st.pending,.st.needs_info{background:var(--warn-tint,#fff4e0);color:var(--warn,#8a5a00)}
+ .st.expired,.st.rejected{background:var(--panel-2);color:var(--muted)}
+ .mine .ops{display:flex;gap:6px;flex-wrap:wrap}
+ .mine .ops form{display:inline}
+ .mine .ops button,.mine .ops a{font-size:13px;padding:6px 11px}
+"""
+
+_STATUS_LBL = {"live": "Live", "pending": "Being checked", "needs_info": "Needs details", "expired": "Ended",
+               "rejected": "Not published"}
+
+
+def account_posts(request: Request) -> Response:
+    email = portal_email(request)
+    if not email:
+        return RedirectResponse("/login?next=/account/posts", status_code=303)
+    rows = posters.list_for_owner(email)
+    note = ""
+    q = request.query_params
+    if q.get("extended"):
+        note = "<div class='msg ok'>✓ Extended another " + str(settings.posts_max_days) + " days.</div>"
+    elif q.get("saved"):
+        note = "<div class='msg ok'>✓ Saved.</div>"
+    elif q.get("err"):
+        note = f"<div class='msg err'>{esc(err_text(q.get('err')) if q.get('err') in _ERR else 'That poster can’t be extended — the event may already be over.')}</div>"
+    items = []
+    for p in rows:
+        tz = posters._tz(p.get("state"))
+        sub = []
+        if p["status"] == "live" and p.get("expires_at"):
+            left = p["expires_at"] - posters._now()
+            days = max(0, left.days)
+            sub.append(f"up until {p['expires_at'].astimezone(tz):%a %b %d} ({days or '<1'} day{'s' if days != 1 else ''} left)")
+        if p["status"] == "pending":
+            sub.append(", ".join(posters.REASON_TEXT.get(r, r) for r in (p.get("review_reason") or "").split(",") if r))
+        if p["status"] == "needs_info":
+            sub.append("needs: " + ", ".join(p.get("missing") or []))
+        ops = []
+        if p["status"] in ("live", "expired"):
+            ops.append(f"<a class='btn btn-ghost' href='{esc(posters.path_for(p))}'>View</a>")
+            ops.append(f"<form method='post' action='/posts/{p['id']}/extend'><button class='btn btn-primary'>Extend {settings.posts_max_days} days</button></form>")
+        ops.append(f"<a class='btn btn-ghost' href='/account/posts/{p['id']}/edit'>Edit</a>")
+        if p["status"] == "live":
+            ops.append(f"<form method='post' action='/posts/{p['id']}/end'><button class='btn btn-ghost'>End now</button></form>")
+        ops.append(f"<form method='post' action='/posts/{p['id']}/delete' onsubmit=\"if(!this.dataset.ok){{this.dataset.ok=1;"
+                   "this.querySelector('button').textContent='Tap again to delete';return false}\">"
+                   "<button class='btn btn-ghost'>Delete</button></form>")
+        img = f"<img src='/uploads/{esc(p['image_path'])}' alt=''>" if p.get("image_path") else "<img alt=''>"
+        items.append(f"<div class='it'>{img}<div><b>{esc(p.get('title') or 'Untitled poster')}</b> "
+                     f"<span class='st {esc(p['status'])}'>{esc(_STATUS_LBL.get(p['status'], p['status']))}</span>"
+                     f"<div class='muted' style='font-size:14px'>{esc(' · '.join(x for x in sub if x))}</div></div>"
+                     f"<div class='ops'>{''.join(ops)}</div></div>")
+    body = ("<h1>My posters</h1>" + note +
+            "<p><a class='btn btn-primary' href='/post'>+ Post a poster</a></p>"
+            + (f"<div class='mine'>{''.join(items)}</div>" if items else
+               "<p class='muted'>You haven't posted anything yet. Drop a poster into the chat or tap “Post a poster”.</p>"))
+    return shell.page("My posters", body, noindex=True, css=_MINE_CSS, width="read", active="/account")
+
+
+def edit_page(request: Request) -> Response:
+    email = portal_email(request)
+    if not email:
+        return RedirectResponse(f"/login?next={quote(str(request.url.path), safe='/')}", status_code=303)
+    p = posters.get_owned(int(request.path_params["id"]), email)
+    if not p:
+        return shell.page("Not found", "<h1>Poster not found</h1>", status=404, noindex=True)
+    j = _json_post(p)
+    miss = set(j["missing"])
+
+    def fld(name, label, typ="text", full=False):
+        m = ("date" if name == "start_date" else name) in miss
+        return (f"<div class='{'full ' if full else ''}{'miss' if m else ''}'><label>{label}</label>"
+                f"<input name='{name}' type='{typ}' value='{esc(j[name])}'></div>")
+
+    def sel(name, opts, cur):
+        return f"<select name='{name}'>" + "".join(
+            f"<option value='{k}'{' selected' if k == cur else ''}>{esc(v)}</option>" for k, v in opts.items()) + "</select>"
+
+    body = (f"<h1>Edit poster</h1><p class='muted'>Changes are checked again before they go live.</p>"
+            f"<div class='pv'><div>{'<img src=' + chr(39) + esc(j['image']) + chr(39) + ' alt=' + chr(39) + chr(39) + '>' if j['image'] else ''}</div>"
+            f"<form method='post' action='/post/{p['id']}/save'>"
+            f"<div class='full'><label>What is it?</label>{sel('kind', posters.KINDS, j['kind'])}</div>"
+            f"<div class='full'><label>Category</label>{sel('category', posters.CATEGORIES, j['category'])}</div>"
+            + fld("title", "Title", full=True)
+            + f"<div class='full'><label>Description</label><textarea name='description' rows='3'>{esc(j['description'])}</textarea></div>"
+            + fld("start_date", "Date", "date") + fld("start_time", "Time", "time")
+            + fld("end_date", "End date", "date") + fld("recurrence", "Repeats (classes)")
+            + f"<div class='full'><label><input type='checkbox' name='online' {'checked' if j['online'] else ''}> Online / virtual</label></div>"
+            + fld("venue", "Venue", full=True) + fld("address", "Address", full=True) + fld("city", "City")
+            + f"<div class='{'miss' if 'city' in miss else ''}'><label>State</label>{state_select('state', j['state'])}</div>"
+            + fld("phone", "Phone", "tel") + fld("website", "Website", "url") + fld("organizer", "Organizer", full=True)
+            + "<div class='full' style='margin-top:12px'><button type='submit' class='btn btn-primary'>Save</button> "
+            "<a class='btn btn-ghost' href='/account/posts'>Cancel</a></div></form></div>")
+    return shell.page("Edit poster", body, noindex=True, css=_CSS, width="read", active="/account")
+
+
+async def extend_post(request: Request) -> Response:
+    email = portal_email(request)
+    if not email:
+        return RedirectResponse("/login?next=/account/posts", status_code=303)
+    res = posters.extend(int(request.path_params["id"]), email)
+    return RedirectResponse("/account/posts?" + ("extended=1" if res.get("ok") else f"err={res.get('error')}"),
+                            status_code=303)
+
+
+async def end_post(request: Request) -> Response:
+    email = portal_email(request)
+    if email:
+        posters.end_now(int(request.path_params["id"]), email)
+    return RedirectResponse("/account/posts", status_code=303)
+
+
+async def delete_post(request: Request) -> Response:
+    email = portal_email(request)
+    if email:
+        posters.delete(int(request.path_params["id"]), email)
+    return RedirectResponse("/account/posts", status_code=303)
+
+
+def extend_link_get(request: Request) -> Response:
+    """The reminder email's link. GET only shows a button (mail scanners prefetch links)."""
+    t = request.query_params.get("t") or ""
+    got = posters.read_extend_token(t)
+    p = posters.get(got[0]) if got else None
+    if not p or p["owner_email"].lower() != got[1].lower():
+        return shell.page("Link expired", "<h1>That link has expired</h1>"
+                          "<p>Extend it from <a href='/account/posts'>My posters</a> instead.</p>",
+                          noindex=True, status=400)
+    body = (f"<div class='card' style='padding:22px'><h1>Keep “{esc(p['title'])}” up?</h1>"
+            f"<p>One tap adds another {settings.posts_max_days} days.</p>"
+            f"<form method='post' action='/posts/extend'><input type='hidden' name='t' value='{esc(t)}'>"
+            f"<button type='submit' class='btn btn-primary'>Extend {settings.posts_max_days} days</button></form></div>")
+    return shell.page("Extend your poster", body, noindex=True, width="card")
+
+
+async def extend_link_post(request: Request) -> Response:
+    form = await request.form()
+    got = posters.read_extend_token(form.get("t") or "")
+    if not got:
+        return RedirectResponse("/account/posts?err=not_found", status_code=303)
+    res = posters.extend(got[0], got[1])
+    if res.get("ok"):
+        p = res["post"]
+        e = res["expires_at"].astimezone(posters._tz(p.get("state")))
+        return shell.page("Extended", f"<div class='card' style='padding:22px'><h1>✓ Extended</h1>"
+                          f"<p>“{esc(p['title'])}” now stays up until {e:%A, %B} {e.day}.</p>"
+                          f"<p><a class='btn btn-primary' href='{esc(posters.path_for(p))}'>View it</a></p></div>",
+                          noindex=True, width="card")
+    return shell.page("Can't extend", "<div class='card' style='padding:22px'><h1>That poster can't be extended</h1>"
+                      "<p>The event may already be over.</p></div>", noindex=True, width="card")
+
+
+# =============================================================================== admin
+async def admin_list(request: Request) -> Response:
+    if (r := require_admin(request)):
+        return r
+    rows = posters.pending_queue()
+    recent = db.query("SELECT * FROM posts WHERE status IN ('live','rejected') ORDER BY updated_at DESC LIMIT 25")
+    def card(p, actions=True):
+        img = (f"<a href='/uploads/{esc(p['image_path'])}' target='_blank'><img src='/uploads/{esc(p['image_path'])}' "
+               "style='width:120px;height:120px;object-fit:cover;border-radius:8px'></a>") if p.get("image_path") else ""
+        why = ", ".join(posters.REASON_TEXT.get(x, x) for x in (p.get("review_reason") or "").split(",") if x)
+        btns = (f"<form method='post' action='/admin/posts/{p['id']}/approve' class='inline'><button>Approve</button></form> "
+                f"<form method='post' action='/admin/posts/{p['id']}/reject' class='inline'>"
+                "<input name='note' placeholder='Reason (emailed)' style='width:200px'> "
+                "<button class='btn gray'>Reject</button></form>") if actions else ""
+        when = p["start_at"].strftime("%Y-%m-%d %H:%M") if p.get("start_at") else (p.get("recurrence") or "")
+        return (f"<div class='lc' style='display:flex;gap:14px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)'>"
+                f"{img}<div><b>{esc(p['title'])}</b> <span class='muted'>· {esc(posters.KINDS.get(p['kind']))} · "
+                f"{esc(posters.CATEGORIES.get(p['category']))} · {esc(p['status'])}</span><br>"
+                f"<span class='muted'>{esc(when)} · {esc(', '.join(x for x in (p.get('venue'), p.get('city'), p.get('state')) if x))}"
+                f" · by {esc(p['owner_email'])} via {esc(p['channel'])}</span><br>"
+                + (f"<b style='color:var(--danger,#c0392b)'>{esc(why)}</b><br>" if why else "")
+                + f"{esc((p.get('description') or '')[:300])}<div style='margin-top:6px'>{btns}</div></div></div>")
+    lim = ("<h3 style='margin-top:26px'>Raise an account's limits</h3>"
+           "<form method='post' action='/admin/posts/limits' class='inline'>"
+           "<input name='email' type='email' placeholder='email' required> "
+           f"<input name='daily' type='number' min='1' placeholder='per day ({settings.posts_daily_limit})' style='width:120px'> "
+           f"<input name='live' type='number' min='1' placeholder='live ({settings.posts_live_limit})' style='width:110px'> "
+           "<button>Save</button></form>")
+    body = (f"<h2>Posters waiting for review ({len(rows)})</h2>"
+            + ("".join(card(p) for p in rows) or "<p class='muted'>Nothing waiting.</p>")
+            + "<h3 style='margin-top:26px'>Recently live / rejected</h3>"
+            + "".join(card(p, actions=p["status"] == "rejected") for p in recent) + lim)
+    return admin_page("Posters", body, active="Posters")
+
+
+async def admin_approve(request: Request) -> Response:
+    if (r := require_admin(request)):
+        return r
+    posters.admin_approve(int(request.path_params["id"]))
+    return RedirectResponse("/admin/posts", status_code=303)
+
+
+async def admin_reject(request: Request) -> Response:
+    if (r := require_admin(request)):
+        return r
+    form = await request.form()
+    posters.admin_reject(int(request.path_params["id"]), (form.get("note") or "").strip())
+    return RedirectResponse("/admin/posts", status_code=303)
+
+
+async def admin_limits(request: Request) -> Response:
+    if (r := require_admin(request)):
+        return r
+    form = await request.form()
+
+    def num(v):
+        try:
+            return max(1, int(v)) if str(v).strip() else None
+        except ValueError:
+            return None
+
+    if "@" in (form.get("email") or ""):
+        posters.admin_set_limits(form.get("email").strip(), num(form.get("daily")), num(form.get("live")))
+    return RedirectResponse("/admin/posts", status_code=303)
+
+
+
+routes = [
+    Route("/post", post_page, methods=["GET"]),
+    Route("/post/upload", upload_api, methods=["POST"]),
+    Route("/post/{id:int}/answer", answer_api, methods=["POST"]),
+    Route("/post/{id:int}/save", save_api, methods=["POST"]),
+    Route("/post/{id:int}/contact", contact, methods=["POST"]),
+    Route("/post/{id:int}.ics", ics, methods=["GET"]),
+    Route("/posts/extend", extend_link_get, methods=["GET"]),
+    Route("/posts/extend", extend_link_post, methods=["POST"]),
+    Route("/posts/{id:int}/extend", extend_post, methods=["POST"]),
+    Route("/posts/{id:int}/end", end_post, methods=["POST"]),
+    Route("/posts/{id:int}/delete", delete_post, methods=["POST"]),
+    Route("/events/{city}/{slug}", public_page, methods=["GET"]),
+    Route("/posts/{city}/{slug}", public_page, methods=["GET"]),
+    Route("/account/posts", account_posts, methods=["GET"]),
+    Route("/account/posts/{id:int}/edit", edit_page, methods=["GET"]),
+    Route("/admin/posts", admin_list, methods=["GET"]),
+    Route("/admin/posts/{id:int}/approve", admin_approve, methods=["POST"]),
+    Route("/admin/posts/{id:int}/reject", admin_reject, methods=["POST"]),
+    Route("/admin/posts/limits", admin_limits, methods=["POST"]),
+]

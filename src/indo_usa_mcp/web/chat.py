@@ -66,6 +66,9 @@ QUESTION_TOPICS: list[tuple[str, str, str, list[tuple[str, str]]]] = [
         ("🎤", "Indian concerts this month"),
         ("🩰", "Bharatanatyam dance class for kids"),
         ("🧘", "Yoga classes near me"),
+        ("📮", "Community notices near me"),
+        ("🛍️", "Indian store sales and promotions near me"),
+        ("🖼️", "How do I post my event poster?"),
     ]),
     ("services", "🩺", "Doctors & services", [
         ("🩺", "Telugu-speaking doctor near me"),
@@ -112,7 +115,7 @@ def _question_library() -> tuple[str, str]:
 _CAT_ICON = {"restaurants": "🍛", "temples": "🛕", "groceries": "🛒", "professionals": "🩺",
              "salons": "💇", "events": "🎉", "apparel": "👗", "sweets": "🍬", "studios": "🧘",
              "services": "💸", "community": "🤝", "legal": "⚖️", "education": "📚",
-             "realestate": "🏡", "finance": "🧾", "movies": "🎬", "employers": "💼", "deals": "🎟", "news": "📰", "qa": "💬"}
+             "realestate": "🏡", "finance": "🧾", "movies": "🎬", "employers": "💼", "deals": "🎟", "news": "📰", "qa": "💬", "posts": "📮"}
 # Category identity colours. These are design-system TOKENS, not literals, so each category
 # gets a hue that stays readable in dark mode too (see --cat-* in web/theme.py). They are
 # emitted into inline styles and assigned from JS, both of which resolve var() fine.
@@ -120,6 +123,7 @@ _CAT_COLOR = {k: f"var(--cat-{k})" for k in (
     "restaurants", "temples", "groceries", "professionals", "salons", "events", "apparel",
     "sweets", "studios", "services", "community", "legal", "education", "realestate",
     "finance", "movies", "employers", "deals", "news", "qa")}
+_CAT_COLOR["posts"] = "var(--cat-community)"
 # One-line descriptor per category — the shared "identity" used on cards/headers everywhere.
 _CAT_BLURB = {"restaurants": "Dosa, biryani, thali & more", "temples": "Hindu · Sikh · Jain",
               "groceries": "Spices, produce, frozen", "professionals": "Doctors, dentists, clinics",
@@ -400,6 +404,9 @@ body.empty .hint{display:none}
  .composer{padding:4px 10px 10px}.composer-inner{padding:8px 8px 6px 14px}
  .bot .bubble{font-size:16px}
 }
+body.dropping::after{content:'Drop your poster to post it';position:fixed;inset:12px;border:3px dashed var(--brand);
+  border-radius:20px;background:var(--brand-tint);opacity:.94;display:flex;align-items:center;justify-content:center;
+  font-size:22px;font-weight:800;color:var(--brand-strong);z-index:99;pointer-events:none}
 </style></head><body class="empty">
 __HEADER__
 __SKIPLINK__
@@ -442,7 +449,7 @@ __SKIPLINK__
   <div class="qtabs" role="tablist">__QTABS__</div>
   __QLISTS__
   <p class="belowlinks"><a href="/explore">Prefer to browse? Explore categories, deals &amp; events →</a>
-   · <a href='/add-business'>List your business free</a> · <a href='/terms'>Info only — verify before relying</a> · <a href='/about'>About</a> · <a href='/faq'>FAQ</a></p>
+   · <a href='/post'>Post a poster free</a> · <a href='/add-business'>List your business free</a> · <a href='/terms'>Info only — verify before relying</a> · <a href='/about'>About</a> · <a href='/faq'>FAQ</a></p>
  </div>
 </section>
 __TABBAR__
@@ -869,26 +876,42 @@ async function send(text,isRerun){
   }catch(e){return sendBlocking(content,isRerun);}
 }
 function submitForm(e){if(e&&e.preventDefault)e.preventDefault();const t=ta.value.trim();if(!t)return false;
-  ta.value='';ta.style.height='auto';send(t,false);return false;}
+  ta.value='';ta.style.height='auto';if(typeof posterPending!=='undefined'&&posterPending){answerPoster(t);return false;}
+  send(t,false);return false;}
 function ask(text){send(text,false);}
 ta.addEventListener('input',()=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,140)+'px';});
 ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submitForm(e);}});
-// --- flyer upload: extract, then hand off to the review form (no in-chat conversation) ---
+// --- posters: drop / attach / paste a poster; Dost reads it and asks for anything missing ---
+let posterPending=null;
 const flyerFile=document.getElementById('flyerfile');
-if(flyerFile){flyerFile.addEventListener('change',function(){
-  const file=flyerFile.files&&flyerFile.files[0];flyerFile.value='';if(!file)return;
-  hideWelcome();addUser('📎 '+file.name);const content=addBot();
-  content.innerHTML='';content.appendChild(el('div','bubble','Reading your flyer… 🔍'));scroll();
-  const fd=new FormData();fd.append('image',file);
-  fetch('/chat/flyer',{method:'POST',body:fd}).then(r=>r.json().then(d=>({status:r.status,d:d})))
-    .then(function(res){content.innerHTML='';
-      content.appendChild(el('div','bubble',res.d.reply||'Something went wrong.'));
-      if(res.d.needs_login){const a=el('a','addcta','Sign in →');a.href='/login';content.appendChild(a);}
-      else if(res.d.link){const a=el('a','addcta','Review & confirm →');a.href=res.d.link;content.appendChild(a);}
-      scroll();})
-    .catch(function(){content.innerHTML='';
-      content.appendChild(el('div','bubble','Sorry, that upload didn’t go through — please try again.'));scroll();});
-});}
+function posterReply(content,d){content.innerHTML='';
+  const b=el('div','bubble',(d.message||'Something went wrong.')+(d.question?'\\n\\n'+d.question:''));
+  b.style.whiteSpace='pre-line';content.appendChild(b);
+  if(d.error==='needs_login'){const a=el('a','addcta','Sign in to post →');a.href='/login?next=/';content.appendChild(a);}
+  if(d.post&&d.post.image){const im=document.createElement('img');im.src=d.post.image;im.alt='';
+    im.style.cssText='max-width:220px;border-radius:12px;margin-top:8px;display:block';content.appendChild(im);}
+  if(d.url){const a=el('a','addcta','View your poster →');a.href=d.url;content.appendChild(a);}
+  if(d.ok){const a=el('a','addcta','My posters');a.href='/account/posts';a.style.marginLeft='8px';content.appendChild(a);}
+  posterPending=(d.ok&&d.question&&d.post)?d.post.id:null;
+  if(posterPending){ta.placeholder=d.question;}else{ta.placeholder=ta.dataset.ph||ta.placeholder;}
+  reveal(content);}
+function sendPoster(file){if(!file)return;hideWelcome();addUser('📎 '+(file.name||'poster'));const content=addBot();
+  content.innerHTML='';content.appendChild(el('div','bubble','Reading your poster… 🔍'));scroll();
+  const fd=new FormData();fd.append('poster',file);
+  fetch('/post/upload?from=chat',{method:'POST',body:fd}).then(r=>r.json()).then(d=>posterReply(content,d))
+    .catch(function(){content.innerHTML='';content.appendChild(el('div','bubble','Sorry, that upload didn’t go through — please try again.'));scroll();});}
+function answerPoster(text){addUser(text);const content=addBot();content.innerHTML='';
+  content.appendChild(el('div','bubble','…'));
+  fetch('/post/'+posterPending+'/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:text})})
+    .then(r=>r.json()).then(d=>posterReply(content,d)).catch(function(){posterPending=null;content.innerHTML='';
+      content.appendChild(el('div','bubble','Sorry, that didn’t go through.'));});}
+if(flyerFile){ta.dataset.ph=ta.placeholder;
+  flyerFile.addEventListener('change',function(){const f=flyerFile.files&&flyerFile.files[0];flyerFile.value='';sendPoster(f);});
+  ['dragenter','dragover'].forEach(e=>document.addEventListener(e,ev=>{if([...(ev.dataTransfer||{}).types||[]].includes('Files')){ev.preventDefault();document.body.classList.add('dropping');}}));
+  ['dragleave','drop'].forEach(e=>document.addEventListener(e,ev=>{if(e==='drop'||ev.target===document.documentElement||!ev.relatedTarget)document.body.classList.remove('dropping');}));
+  document.addEventListener('drop',ev=>{const f=ev.dataTransfer&&ev.dataTransfer.files&&ev.dataTransfer.files[0];if(f){ev.preventDefault();sendPoster(f);}});
+  ta.addEventListener('paste',ev=>{const it=[...((ev.clipboardData||{}).items||[])].find(i=>i.kind==='file');if(it){ev.preventDefault();sendPoster(it.getAsFile());}});
+}
 setLang(lang);  // apply saved language to the UI + selector
 if('speechSynthesis' in window){speechSynthesis.onvoiceschanged=function(){};speechSynthesis.getVoices();}
 ta.focus();
@@ -938,11 +961,12 @@ def chat_page(request: Request) -> HTMLResponse:
     except Exception:
         pass
     festival_html = (f"<div class='today'>{''.join(_pills)}</div>" if _pills else "")
+    from .. import posters as _posters
     flyerbtn_html = (
         '<button class="micbtn" id="flyerbtn" type="button" onclick="document.getElementById(\'flyerfile\').click()" '
-        'title="Upload an event or business flyer" aria-label="Upload a flyer">📎</button>'
-        '<input type="file" id="flyerfile" accept="image/jpeg,image/png,image/webp" style="display:none">'
-        if settings.flyer_uploads_enabled else "")
+        'title="Post a poster: event, class, promotion or notice" aria-label="Post a poster">📎</button>'
+        f'<input type="file" id="flyerfile" accept="{_posters.ACCEPT_ATTR}" style="display:none">'
+        if _posters.reading_enabled() else "")
     og_url = base + "/"          # the chat is the homepage
     og_img = f"{base}/og.png"    # raster card (SVG OG images don't render on FB/LinkedIn/WhatsApp/X)
     aname_raw = settings.assistant_name

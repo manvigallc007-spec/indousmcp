@@ -1019,22 +1019,40 @@ def complete_text(system: str, user: str) -> str | None:
         return None
 
 
+def _vision_endpoints() -> list[dict]:
+    """Endpoints that can read images: Gemini only (Groq retired its last vision model in July 2026,
+    and Ollama's default is text-only). The main endpoint counts when it IS Gemini; the Gemini backup
+    counts whatever the main provider is, so posters work with Groq as the main chat model."""
+    out = []
+    main, backup = _primary_endpoint(), _fallback_endpoint()
+    if main and settings.vision_main_ok:
+        out.append(main)
+    if backup and settings.vision_backup_ok:
+        out.append(backup)
+    return out
+
+
 def complete_vision(system: str, user_text: str, image_bytes: bytes, mime_type: str) -> str | None:
-    """One-shot multimodal completion for flyer/image understanding. Only the 'gemini' preset is
-    vision-capable among the free presets (Groq's default model + Ollama's gemma2:2b are text-only),
-    so this requires settings.flyer_uploads_enabled. Returns the model's text, or None if unavailable
-    or the call fails (caller decides — never raises)."""
-    if not settings.flyer_uploads_enabled or not llm_active():
+    """One-shot multimodal completion for poster/flyer understanding, sent only to image-capable
+    endpoints (see _vision_endpoints), with the same failover + failure alerting as chat. Returns the
+    model's text, or None if no vision endpoint is set up or every call fails (never raises)."""
+    eps = _vision_endpoints()
+    if not eps:
         return None
-    try:
-        data_uri = f"data:{mime_type};base64,{base64.b64encode(image_bytes).decode('ascii')}"
-        content = [{"type": "text", "text": user_text},
-                  {"type": "image_url", "image_url": {"url": data_uri}}]
-        msg = _chat([{"role": "system", "content": system},
-                     {"role": "user", "content": content}], use_tools=False)
-        return (msg.get("content") or "").strip() or None
-    except Exception:
-        return None
+    data_uri = f"data:{mime_type};base64,{base64.b64encode(image_bytes).decode('ascii')}"
+    content = [{"type": "text", "text": user_text},
+               {"type": "image_url", "image_url": {"url": data_uri}}]
+    payload = {"messages": [{"role": "system", "content": system},
+                            {"role": "user", "content": content}], "temperature": 0.1}
+    for ep in eps:
+        try:
+            msg = _post(ep, payload)
+            text = (msg.get("content") or "").strip()
+            if text:
+                return text
+        except Exception as exc:
+            _note_failure(ep, exc)
+    return None
 
 
 def _explain_http(code: int) -> str:
@@ -1494,9 +1512,83 @@ def _events_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
                       "description": (e.get("description") or "")[:200],
                       "address": e.get("address_full"), "city": e.get("city"), "state": e.get("state"),
                       "lat": e.get("lat"), "lng": e.get("lng"), "phone": e.get("phone"),
-                      "website": e.get("website") or f"{base}/events", "cta_label": "Event details",
+                      "website": (e.get("source_url") if e.get("source_name") == "poster" else None)
+                      or e.get("website") or f"{base}/events", "cta_label": "Event details",
                       "features": [x for x in (when, e.get("venue_name"), e.get("category")) if x]})
     return {"reply": f"{note}Upcoming Indian events{where}, soonest first. 📅", "cards": cards, "provider": "events"}
+
+
+# --- community posters: "post my flyer" / "extend my post" / "my posters", and answers from live posters
+# (rooms for rent, jobs, promotions, notices). Event + class posters already flow through _events_reply.
+_POSTING_RE = re.compile(
+    r"\b(?:how (?:do|can) i (?:post|upload|add|submit|share|advertise)|(?:post|upload|submit|share|add|put up) "
+    r"(?:my|our|an?|this|the) (?:event |business )?(?:poster|flyer|event|ad|promotion|notice|class)|"
+    r"(?:extend|renew) (?:my|the|our) (?:post|poster|flyer|ad|event)|my (?:posts|posters|flyers))\b", re.I)
+_POSTS_RE = re.compile(
+    r"\b(?:rooms? (?:for )?rent|roommates?|room ?mate|sublet|paying guest|pg accommodation|job openings?|"
+    r"hiring|vacanc(?:y|ies)|lost (?:and|&) found|lost (?:dog|cat|wallet|phone)|community (?:notices?|posts?|board)|"
+    r"notices?|classifieds?|grand opening|promotions?|sales? (?:at|near|in)|store sales?|posters?|flyers?)\b", re.I)
+
+
+def _is_posting_query(query: str) -> bool:
+    return bool(_POSTING_RE.search(query or ""))
+
+
+def _posting_reply(query: str) -> dict:
+    base = settings.public_web_url.rstrip("/")
+    ql = (query or "").lower()
+    if re.search(r"\b(extend|renew|my (?:posts|posters|flyers))\b", ql):
+        return {"reply": f"You can extend, edit or end your posters in **My posters**. Each one stays up "
+                         f"{settings.posts_max_days} days, and one tap adds another {settings.posts_max_days} — "
+                         "we also email you a reminder the day before it ends.",
+                "cards": [{"vertical": "posts", "name": "My posters", "website": f"{base}/account/posts",
+                           "cta_label": "Open My posters", "description": "Extend, edit or end your posters."}],
+                "provider": "posts"}
+    ways = ["📎 tap the paperclip here (or drag the poster onto this page) and I'll read it",
+            f"🖼️ use the upload page: {base}/post"]
+    if settings.poster_inbox_enabled:
+        ways.append(f"✉️ email it to {settings.poster_inbox_address}")
+    if settings.whatsapp_enabled and settings.whatsapp_display_number:
+        ways.append(f"🟢 WhatsApp it to {settings.whatsapp_display_number} (link your number in Account settings first)")
+    return {"reply": "It's free to post an event, class, business promotion or community notice. Any of these "
+                     "works:\n- " + "\n- ".join(ways) + f"\n\nI'll pick the category, city and date from the poster "
+                     f"and ask if anything's missing. It stays up {settings.posts_max_days} days and you can extend it "
+                     "any time. You'll need a free account (Google sign-in works).",
+            "cards": [{"vertical": "posts", "name": "Post a poster", "website": f"{base}/post",
+                       "cta_label": "Post a poster", "description": "Drop in a photo or PDF — we do the rest."}],
+            "provider": "posts"}
+
+
+def _is_posts_query(query: str) -> bool:
+    return bool(_POSTS_RE.search(query or ""))
+
+
+def _posts_reply(query: str, filters: dict | None, geo: dict | None) -> dict | None:
+    """Live community posters matching the question; None (fall through) when there are none."""
+    from . import posters
+    city, st = _extract_location(query)
+    ql = (query or "").lower()
+    kind = ("notice" if re.search(r"\b(rent|room|sublet|guest|job|hiring|vacanc|lost|found|notice|classified)", ql)
+            else "promo" if re.search(r"\b(sale|promotion|grand opening|offer)", ql) else None)
+    rows = posters.search(query, city=city, state=st, kind=kind, limit=10)
+    if not rows and (city or st):
+        rows = posters.live(city=city, state=st, kind=kind, limit=10)
+    if not rows and kind:
+        rows = posters.live(kind=kind, limit=10)
+    if not rows:
+        return None
+    cards = []
+    for p in rows:
+        tz = posters._tz(p.get("state"))
+        when = (p["start_at"].astimezone(tz).strftime("%a %b %d") if p.get("start_at") else p.get("recurrence"))
+        cards.append({"vertical": "posts", "id": p["id"], "name": p["title"],
+                      "description": (p.get("description") or "")[:200], "address": p.get("address"),
+                      "city": p.get("city"), "state": p.get("state"), "lat": p.get("lat"), "lng": p.get("lng"),
+                      "phone": p.get("phone"), "website": posters.url_for(p), "cta_label": "See the poster",
+                      "photo_url": posters.image_url(p),
+                      "features": [x for x in (posters.CATEGORIES.get(p["category"]), when) if x]})
+    where = f" in {city or st}" if (city or st) else ""
+    return {"reply": f"Here's what the community has posted{where}. 📮", "cards": cards, "provider": "posts"}
 
 
 # --- festivals: "when is Diwali / how many days until Holi" -> a dated countdown + greeting, instead
@@ -1733,6 +1825,12 @@ def _reply_impl(messages: list[dict], geo: dict | None = None, filters: dict | N
         return _h1b_reply(query, filters)
     if query and (_is_festival_query(query) or _is_festival_query(raw)):
         return _festival_reply(query if _is_festival_query(query) else raw, filters)
+    if query and _is_posting_query(query):
+        return _posting_reply(query)
+    if query and _is_posts_query(query):
+        got = _posts_reply(query, filters, geo)
+        if got:
+            return got
     if query and _is_deal_query(query):
         return _deals_reply(query, filters, geo)
     if query and _is_event_query(query):

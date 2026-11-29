@@ -362,7 +362,7 @@ class Settings(BaseSettings):
     # box (Groq's default model + Ollama's gemma2:2b are text-only). Blank/other provider = the upload
     # UI simply doesn't show, same "blank = disabled" idiom as Stripe/TMDB/Telegram below.
     upload_dir: str = "uploads"
-    max_upload_mb: int = 8
+    max_upload_mb: int = 10
 
     # Web push (free browser notifications for the Today digest). Generate a VAPID keypair once with
     # `python -m indo_usa_mcp.cli vapid-keys` and put the two values in .env: VAPID_PUBLIC_KEY (shared
@@ -377,8 +377,53 @@ class Settings(BaseSettings):
         return bool(self.vapid_public_key and self.vapid_private_key)
 
     @property
-    def flyer_uploads_enabled(self) -> bool:
+    def vision_main_ok(self) -> bool:
+        """The main LLM can read images (only the gemini preset among the free ones)."""
         return self.llm_provider.strip().lower() == "gemini" and bool(self.llm_api_key)
+
+    @property
+    def vision_backup_ok(self) -> bool:
+        """The backup LLM is Gemini (the free fallback) — it reads posters even when the main
+        provider is Groq, which has had no vision model since July 2026."""
+        return self.llm_fallback_enabled and self.llm_fallback_provider.strip().lower() == "gemini"
+
+    @property
+    def flyer_uploads_enabled(self) -> bool:
+        return self.vision_main_ok or self.vision_backup_ok
+
+    # Community posters (posters.py): drop a poster in (web /post, Dost chat, the Gmail inbox or
+    # WhatsApp) -> read by Gemini vision -> published for at most POSTS_MAX_DAYS, extendable by the
+    # same again. POSTS_AUTO_PUBLISH=false holds every poster for Admin -> Posters (kill switch).
+    posts_enabled: bool = True
+    posts_auto_publish: bool = True
+    posts_max_days: int = 7
+    posts_daily_limit: int = 5            # new posters per account per day (admin can raise per account)
+    posts_live_limit: int = 10            # live at once per account
+    posts_min_relevance: float = 0.5      # below this "Indian-community related" score -> review
+    posts_fb_autopost: bool = True        # share each newly-live poster on the Facebook Page
+    posts_fb_daily_cap: int = 10
+    # Gmail inbox people can email posters to. Use a dedicated Gmail account with 2-step verification
+    # and an APP PASSWORD (Google account -> Security -> App passwords). Blank = inbox channel off.
+    poster_inbox_address: str = ""
+    poster_inbox_app_password: str = ""
+    poster_inbox_imap_host: str = "imap.gmail.com"
+
+    @property
+    def poster_inbox_enabled(self) -> bool:
+        return bool(self.poster_inbox_address.strip() and self.poster_inbox_app_password.strip())
+
+    # WhatsApp Cloud API (Meta). Customer-initiated conversations are free; we only ever reply inside
+    # the 24-hour window. All four are SECRETS (.env only). Blank = WhatsApp channel off.
+    whatsapp_token: str = ""
+    whatsapp_phone_id: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_app_secret: str = ""
+    whatsapp_display_number: str = ""     # shown to users, e.g. +1 555 010 2030
+
+    @property
+    def whatsapp_enabled(self) -> bool:
+        return bool(self.whatsapp_token.strip() and self.whatsapp_phone_id.strip()
+                    and self.whatsapp_app_secret.strip())
     chat_rate_per_min: int = 20            # per-IP request cap on the chat API (abuse guard)
     api_rate_per_min: int = 60             # per-IP request cap on the public read-only JSON API
 

@@ -17,7 +17,9 @@ dependencies = [
     "openpyxl>=3.1",   # read the DOL H-1B disclosure .xlsx (streamed, read-only); .csv needs no dep
     "pillow>=10.2",    # render raster (PNG) social-share cards -- SVG OG images don't show on FB/LinkedIn/WhatsApp/X
     "pywebpush>=1.14",  # free browser push notifications (VAPID) for the Today digest; blank keys = disabled
-    "tzdata>=2024.1",   # IANA zones for zoneinfo (social post times in America/Chicago); the slim image lacks them
+    "tzdata>=2024.1",
+    "pillow-heif>=0.18",  # read iPhone HEIC poster photos
+    "pypdfium2>=4.30",    # render a 1-page PDF poster to an image (no system deps)   # IANA zones for zoneinfo (social post times in America/Chicago); the slim image lacks them
 ]
 
 [project.optional-dependencies]

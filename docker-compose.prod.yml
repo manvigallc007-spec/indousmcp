@@ -98,6 +98,22 @@ services:
       LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-gemini}
       LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      # Community posters (posters.py). POSTS_AUTO_PUBLISH=false holds every poster for review.
+      POSTS_AUTO_PUBLISH: ${POSTS_AUTO_PUBLISH:-true}
+      POSTS_MAX_DAYS: ${POSTS_MAX_DAYS:-7}
+      POSTS_DAILY_LIMIT: ${POSTS_DAILY_LIMIT:-5}
+      POSTS_LIVE_LIMIT: ${POSTS_LIVE_LIMIT:-10}
+      POSTS_FB_AUTOPOST: ${POSTS_FB_AUTOPOST:-true}
+      POSTS_FB_DAILY_CAP: ${POSTS_FB_DAILY_CAP:-10}
+      # Gmail poster inbox (IMAP + app password). Blank = off.
+      POSTER_INBOX_ADDRESS: ${POSTER_INBOX_ADDRESS:-}
+      POSTER_INBOX_APP_PASSWORD: ${POSTER_INBOX_APP_PASSWORD:-}
+      # WhatsApp Cloud API (Meta). Blank = off. All secrets: .env only.
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_PHONE_ID: ${WHATSAPP_PHONE_ID:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_DISPLAY_NUMBER: ${WHATSAPP_DISPLAY_NUMBER:-}
       LLM_USE_TOOLS: ${LLM_USE_TOOLS:-false}
       # Community reviews: clean ones auto-publish; flagged ones wait in Admin -> Reviews.
       # Set REVIEW_AUTO_PUBLISH=false to hold ALL reviews for manual approval.
@@ -152,6 +168,22 @@ services:
       LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-gemini}
       LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      # Community posters (posters.py). POSTS_AUTO_PUBLISH=false holds every poster for review.
+      POSTS_AUTO_PUBLISH: ${POSTS_AUTO_PUBLISH:-true}
+      POSTS_MAX_DAYS: ${POSTS_MAX_DAYS:-7}
+      POSTS_DAILY_LIMIT: ${POSTS_DAILY_LIMIT:-5}
+      POSTS_LIVE_LIMIT: ${POSTS_LIVE_LIMIT:-10}
+      POSTS_FB_AUTOPOST: ${POSTS_FB_AUTOPOST:-true}
+      POSTS_FB_DAILY_CAP: ${POSTS_FB_DAILY_CAP:-10}
+      # Gmail poster inbox (IMAP + app password). Blank = off.
+      POSTER_INBOX_ADDRESS: ${POSTER_INBOX_ADDRESS:-}
+      POSTER_INBOX_APP_PASSWORD: ${POSTER_INBOX_APP_PASSWORD:-}
+      # WhatsApp Cloud API (Meta). Blank = off. All secrets: .env only.
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_PHONE_ID: ${WHATSAPP_PHONE_ID:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_DISPLAY_NUMBER: ${WHATSAPP_DISPLAY_NUMBER:-}
       LLM_USE_TOOLS: ${LLM_USE_TOOLS:-false}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fastembed}
       FASTEMBED_MODEL: ${FASTEMBED_MODEL:-BAAI/bge-small-en-v1.5}
@@ -196,6 +228,22 @@ services:
       LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-gemini}
       LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      # Community posters (posters.py). POSTS_AUTO_PUBLISH=false holds every poster for review.
+      POSTS_AUTO_PUBLISH: ${POSTS_AUTO_PUBLISH:-true}
+      POSTS_MAX_DAYS: ${POSTS_MAX_DAYS:-7}
+      POSTS_DAILY_LIMIT: ${POSTS_DAILY_LIMIT:-5}
+      POSTS_LIVE_LIMIT: ${POSTS_LIVE_LIMIT:-10}
+      POSTS_FB_AUTOPOST: ${POSTS_FB_AUTOPOST:-true}
+      POSTS_FB_DAILY_CAP: ${POSTS_FB_DAILY_CAP:-10}
+      # Gmail poster inbox (IMAP + app password). Blank = off.
+      POSTER_INBOX_ADDRESS: ${POSTER_INBOX_ADDRESS:-}
+      POSTER_INBOX_APP_PASSWORD: ${POSTER_INBOX_APP_PASSWORD:-}
+      # WhatsApp Cloud API (Meta). Blank = off. All secrets: .env only.
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_PHONE_ID: ${WHATSAPP_PHONE_ID:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_DISPLAY_NUMBER: ${WHATSAPP_DISPLAY_NUMBER:-}
       LLM_USE_TOOLS: ${LLM_USE_TOOLS:-false}
       # CRITICAL: the chat embeds the user's query here, and MUST use the SAME embedder the worker
       # used to embed the listings — otherwise vector search compares mismatched spaces (semantic

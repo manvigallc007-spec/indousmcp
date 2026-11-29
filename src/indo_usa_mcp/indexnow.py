@@ -63,6 +63,14 @@ def recent_listing_urls(hours: int = 24, limit: int = 2000) -> list[str]:
         except Exception:
             rows = []
         out += [f"{base}/listing/{v}/{r['id']}" for r in rows]
+    try:                                       # community posters (their own pages, events included)
+        from . import posters
+        rows = db.query(f"SELECT * FROM posts WHERE status IN ('live','expired') "
+                        f"AND updated_at > now() - interval '{int(hours)} hours' ORDER BY updated_at DESC LIMIT %s",
+                        (limit,))
+        out += [posters.url_for(r) for r in rows]
+    except Exception:
+        pass
     return out[:limit]
 
 

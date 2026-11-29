@@ -29,9 +29,15 @@ def _build_csp() -> str:
     if settings.turnstile_enabled:                         # captcha widget + its iframe
         script.append("https://challenges.cloudflare.com")
         frame.append("https://challenges.cloudflare.com")
+    style = ["'self'", "'unsafe-inline'"]
+    if settings.google_oauth_enabled:                      # Google One Tap (Identity Services)
+        script.append("https://accounts.google.com/gsi/client")
+        frame.append("https://accounts.google.com/gsi/")
+        connect.append("https://accounts.google.com/gsi/")
+        style.append("https://accounts.google.com/gsi/style")
     parts = [
         "default-src 'self'", "base-uri 'self'", "frame-ancestors 'none'", "object-src 'none'",
-        "img-src 'self' data: https:", "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: https:", f"style-src {' '.join(style)}",
         f"script-src {' '.join(script)}", f"connect-src {' '.join(connect)}", "form-action 'self'",
     ]
     if frame:

@@ -259,6 +259,14 @@ def _save_button(request: Request, v: str, listing_id: int) -> str:
 def listing_page(request: Request) -> HTMLResponse:
     v = request.path_params["vertical"]
     if v == "events":                          # events are date-based + agent-managed -> calendar
+        try:                                   # a poster's event has its own page
+            from .. import db as _db, posters as _posters
+            ev = _db.query_one("SELECT post_id FROM events WHERE id = %s", (int(request.path_params["id"]),))
+            p = _posters.find(ev["post_id"]) if ev and ev.get("post_id") else None
+            if p:
+                return RedirectResponse(_posters.path_for(p), status_code=301)
+        except Exception:
+            pass
         return RedirectResponse("/events", status_code=307)
     if v not in verticals.VERTICALS:
         return _page("Not found", "Unknown category.", "<h1>Not found</h1>", status=404)

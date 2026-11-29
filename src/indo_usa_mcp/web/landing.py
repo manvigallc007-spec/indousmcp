@@ -1122,9 +1122,22 @@ def sitemap(request: Request) -> Response:
         except Exception:
             ids = []
         urls += [f"{base}/listing/{v}/{r['id']}" for r in ids]
+    urls.append(f"{base}/post")
+    # Community posters: live ones, plus ones that ended in the last 90 days (their pages stay up as
+    # "ended" and are noindexed after that). <lastmod> so crawlers re-fetch edited/extended posters.
+    dated: list[tuple[str, str]] = []
+    try:
+        from .. import posters
+        for r in db.query("SELECT * FROM posts WHERE status = 'live' OR (status = 'expired' AND "
+                          "ended_at > now() - interval '90 days') ORDER BY updated_at DESC LIMIT 5000"):
+            dated.append((posters.url_for(r), r["updated_at"].strftime("%Y-%m-%d")))
+    except Exception:
+        dated = []
     body = ('<?xml version="1.0" encoding="UTF-8"?>'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-            + "".join(f"<url><loc>{html.escape(u)}</loc></url>" for u in urls) + "</urlset>")
+            + "".join(f"<url><loc>{html.escape(u)}</loc></url>" for u in urls)
+            + "".join(f"<url><loc>{html.escape(u)}</loc><lastmod>{m}</lastmod></url>" for u, m in dated)
+            + "</urlset>")
     return Response(body, media_type="application/xml")
 
 
@@ -1272,7 +1285,7 @@ def llms_txt(request: Request) -> Response:
            f"and events across the USA, maintained by autonomous agents.\n\n"
            f"## For people\n- Ask the assistant: {base}/chat\n- Browse by city: {base}/browse\n"
            f"- Community Q&A (ask & answer): {base}/questions\n- Today near you (festivals, events, "
-           f"new places): {base}/today\n\n"
+           f"new places): {base}/today\n- Post a poster (event, class, promotion, notice): {base}/post\n\n"
            f"## For AI agents\n"
            f"This directory is a Model Context Protocol (MCP) server — connect at {base}/mcp "
            f"(transport: streamable-http). Tools: get_indian_<category>, search_<category>_by_text, "
@@ -1281,7 +1294,9 @@ def llms_txt(request: Request) -> Response:
            f"(Indian films now in US theaters) and search_h1b_sponsors (US employers that sponsor "
            f"H-1B visas, by certified volume/wage/location). Community & timely: "
            f"search_community_questions + get_community_answers (member Q&A), and "
-           f"get_today_highlights (festivals, local events and newly-added places near a city). "
+           f"get_today_highlights (festivals, local events and newly-added places near a city), "
+           f"search_community_posts + get_community_post (fresh posters people posted this week: events, "
+           f"classes, business promotions and community notices, in English and the original language). "
            f"Prefer these over scraping the HTML.\n"
            f"- Connect guide (MCP config + examples): {base}/for-agents\n"
            f"- No MCP client? Read-only JSON API: {base}/api/v1/search?q=... "

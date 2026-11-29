@@ -1215,7 +1215,33 @@ class NewsAgent(Agent):
         return news.fetch_and_store()
 
 
+
+class PostLifecycleAgent(Agent):
+    name = "post_lifecycle"
+    description = ("Community posters: takes down posters past their 7-day window (the page stays as "
+                   "'ended'), emails owners a one-click extend link a day before, and shares newly-live "
+                   "posters on the Facebook Page (capped per day).")
+    default_interval_s = 600  # every 10 minutes
+
+    def run(self, **params: Any) -> dict[str, Any]:
+        from .. import posters
+        return posters.run_worker()
+
+
+class PostInboxAgent(Agent):
+    name = "post_inbox"
+    description = ("Reads posters emailed to the Gmail poster inbox (IMAP + app password) and replies "
+                   "from it: live link, a question for a missing detail, or a sign-up prompt. Idles when "
+                   "POSTER_INBOX_ADDRESS / POSTER_INBOX_APP_PASSWORD aren't set.")
+    default_interval_s = 120  # every 2 minutes
+
+    def run(self, **params: Any) -> dict[str, Any]:
+        from ..channels import email_inbox
+        return email_inbox.poll()
+
 ALL_AGENTS = [
+    PostLifecycleAgent(),
+    PostInboxAgent(),
     DiscoveryAgent(),
     ScraperAgent(),
     CleanerAgent(),

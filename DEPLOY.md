@@ -284,6 +284,69 @@ post), and **Post now** / **Skip today** buttons. To stop all posting, set
 If posts start failing with a token error (for example after you change your Facebook password),
 repeat steps 2-5.
 
+## Community posters (drop a poster in, live for 7 days)
+
+People post an event, class, business promotion or community notice by dropping the poster into
+Dost's chat, the `/post` page, an email inbox or WhatsApp. Dost reads it with Gemini, files it under a
+category and city, and puts it up for `POSTS_MAX_DAYS` (7) days. The owner can extend it another 7
+days, from the reminder email, My posters, chat or WhatsApp. The checks below send a poster to
+**Admin → Posters** instead of publishing it straight away:
+- a duplicate event
+- probably not Indian-community related
+- flagged as unsafe
+- an account's first poster
+
+When you approve that first poster, later posters from the same account skip review.
+
+**1. Reading posters (required).** Set `LLM_FALLBACK_API_KEY` to a free Gemini key from
+aistudio.google.com, even if `LLM_PROVIDER=groq` (Groq has had no image model since July 2026).
+Then `docker compose -f docker-compose.prod.yml exec web python -m indo_usa_mcp.cli llm-check`
+should show `backup.status: ok`.
+
+**2. Google One Tap.** In Google Cloud Console → APIs & Services → Credentials → your OAuth client,
+add `https://namasteamerica.us` under **Authorized JavaScript origins** (the redirect URI you already
+have stays).
+
+**3. Email inbox (optional).**
+1. Create a new Gmail account just for posters, for example `namasteamerica.posters@gmail.com`.
+2. Turn on 2-Step Verification, then go to Google Account → Security → **App passwords** and create one called "Namaste America".
+3. Add these to `/opt/diaspora/.env`:
+   ```
+   POSTER_INBOX_ADDRESS=namasteamerica.posters@gmail.com
+   POSTER_INBOX_APP_PASSWORD=<the 16-character app password>
+   ```
+
+The `post_inbox` agent checks it every 2 minutes and replies from the same address. Only verified
+account emails are accepted; anyone else gets one "please sign up" reply per day.
+
+**4. WhatsApp (optional).** It's free while the customer messages first and we reply within 24 hours,
+and the code never sends paid template messages.
+1. Get a number that isn't on WhatsApp yet (Google Voice or a prepaid SIM).
+2. At developers.facebook.com: **Create app** → *Business* → add the **WhatsApp** product. Under
+   WhatsApp → API Setup, **add phone number**, verify it, and note the **Phone number ID**.
+3. Business Settings → System users → add a system user (Admin) → **Generate token**, with
+   `whatsapp_business_messaging` and `whatsapp_business_management` permissions and no expiry.
+4. App settings → Basic → copy the **App secret**.
+5. WhatsApp → Configuration → Webhook:
+   - Callback URL: `https://namasteamerica.us/webhooks/whatsapp`
+   - Verify token: any random string. Set it in `.env` first and run `up -d`, so the verify step succeeds.
+   - Subscribe to **messages**.
+6. Add these to `.env`:
+   ```
+   WHATSAPP_TOKEN=<system user token>
+   WHATSAPP_PHONE_ID=<phone number id>
+   WHATSAPP_VERIFY_TOKEN=<the random string>
+   WHATSAPP_APP_SECRET=<app secret>
+   WHATSAPP_DISPLAY_NUMBER=+1 555 010 2030
+   ```
+
+Customers link their number once: Account → Alerts & settings shows a code, and they WhatsApp
+`LINK 123456` to the number.
+
+**Day to day:** Admin → Posters shows the queue (approve, or reject with a reason that is emailed to
+the poster) and lets you raise an account's limits. To hold every poster for review, set
+`POSTS_AUTO_PUBLISH=false`; to stop the Facebook shares, set `POSTS_FB_AUTOPOST=false`.
+
 ## Connecting an MCP client
 
 Point your MCP client at the streamable-HTTP endpoint:
