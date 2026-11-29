@@ -159,10 +159,10 @@ def test_the_map_payload_reuses_mapview():
 # ------------------------------------------------------------------ the client layer
 def test_chat_page_loads_the_map_client_and_styles():
     t = _client.get("/chat").text
-    assert '<link rel="stylesheet" href="/map.css">' in t
-    assert '<script src="/map.js">' in t
+    assert '<link rel="stylesheet" href="/map.css?v=2">' in t
+    assert '<script src="/map.js?v=2">' in t
     # the client must load before anything that calls into it
-    assert t.index('src="/map.js"') < t.index("function answerMap(")
+    assert t.index('src="/map.js?v=2"') < t.index("function answerMap(")
     assert ".imap-box{" in _client.get("/map.css").text
     assert "window.naMap=window.naMap||" in _client.get("/map.js").text
 
@@ -199,3 +199,11 @@ def test_inline_map_defers_tiles_until_opened():
 
 def test_no_unresolved_placeholders_on_the_chat_page():
     assert not re.findall(r"__[A-Z][A-Z0-9_]{2,}__", _client.get("/").text)
+
+
+def test_map_pins_not_stretched_and_cluster():
+    """Phone fix: the global 44px button rule stretched pins into tall bars; overlapping pins merge
+    into a count bubble; zooming keeps the old tiles up (no blank flash); failed tiles retry."""
+    assert "min-height:0" in mapview.CSS.split(".imap-pin{", 1)[1].split("}", 1)[0]
+    for needle in ("function cluster()", "imap-clu", "imap-ghost", "me._retry", "ResizeObserver"):
+        assert needle in mapview.JS

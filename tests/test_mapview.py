@@ -164,7 +164,7 @@ def test_client_is_a_cacheable_file_not_inlined_per_page():
     rid = _mk("ZZTEST Once Cafe")
     try:
         t = _client.get(f"/browse/restaurants/tx/{_CITY.lower()}").text
-        assert t.count('<script src="/map.js">') == 1
+        assert t.count('<script src="/map.js?v=2">') == 1
         assert "window.naMap=window.naMap||function" not in t      # not inlined any more
     finally:
         db.execute("DELETE FROM restaurants WHERE id=%s", (rid,))
@@ -221,7 +221,7 @@ def test_client_loads_before_any_map_calls_it():
     try:
         for path in (f"/browse/restaurants/tx/{_CITY.lower()}", f"/listing/restaurants/{rid}"):
             t = _client.get(path).text
-            tag = t.find('<script src="/map.js">')
+            tag = t.find('<script src="/map.js?v=2">')
             call = t.find("naMap('m")
             assert tag != -1 and call != -1, f"{path} has no map"
             assert tag < call, f"{path} calls naMap before loading the client"
@@ -237,7 +237,7 @@ def test_the_map_client_is_never_deferred():
     try:
         for path in ("/", f"/browse/restaurants/tx/{_CITY.lower()}", f"/listing/restaurants/{rid}"):
             t = _client.get(path).text
-            i = t.find('src="/map.js"')
+            i = t.find('src="/map.js?v=2"')
             if i == -1:
                 continue
             tag = t[t.rfind("<script", 0, i):t.find(">", i) + 1]

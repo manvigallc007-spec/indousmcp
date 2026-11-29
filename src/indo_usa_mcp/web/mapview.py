@@ -142,6 +142,12 @@ window.naMap=window.naMap||function(id,cfg){
  var T=256, tiles=box.querySelector('.imap-tiles'), pinL=box.querySelector('.imap-pins'),
      pop=box.querySelector('.imap-pop');
  var z=13, cx=0, cy=0, live={};           // cx,cy = centre in world pixels at zoom z
+ // The previous zoom's tiles, scaled, stay visible underneath until the new ones arrive -- without
+ // this every zoom flashed a blank box (and stayed blank on a slow phone connection).
+ var ghost=document.createElement('div'); ghost.className='imap-tiles imap-ghost';
+ ghost.setAttribute('aria-hidden','true'); box.insertBefore(ghost,tiles);
+ var gx=0, gy=0, pending=0, gt=null;
+ var clusters=[], cz=-1;
 
  function lon2x(l,zz){return (l+180)/360*Math.pow(2,zz)*T;}
  function lat2y(l,zz){var r=Math.max(Math.min(l,85.05),-85.05)*Math.PI/180;
@@ -157,9 +163,30 @@ window.naMap=window.naMap||function(id,cfg){
     if(dx<=W()*0.88 && dy<=H()*0.88) break;
    }
   }
-  z=Math.max(cfg.minZ,Math.min(cfg.maxZ,zz));
-  cx=(lon2x(b[1],z)+lon2x(b[3],z))/2; cy=(lat2y(b[0],z)+lat2y(b[2],z))/2;
-  draw();
+  zz=Math.max(cfg.minZ,Math.min(cfg.maxZ,zz));
+  applyZoom(zz,(lon2x(b[1],zz)+lon2x(b[3],zz))/2,(lat2y(b[0],zz)+lat2y(b[2],zz))/2);
+ }
+
+ function clearGhost(){ ghost.innerHTML=''; clearTimeout(gt); gt=null; }
+ function applyZoom(nz,ncx,ncy){
+  var w=W(), h=H();
+  if(nz!==z){
+   // Loaded tiles of the old zoom join the ghost layer; every ghost tile (also ones left from a
+   // quick earlier zoom) is re-placed for the new zoom from its own zoom level.
+   for(var k in live){
+    var im=live[k];
+    if(im.complete&&im.naturalWidth) ghost.appendChild(im); else im.remove();
+   }
+   Array.prototype.slice.call(ghost.children).forEach(function(g){
+    var f=Math.pow(2,nz-g._z);
+    if(f>16||f<1/16){ g.remove(); return; }
+    g.style.transformOrigin='0 0';
+    g.style.transform='translate3d('+(g._wx*f-(ncx-w/2))+'px,'+(g._wy*f-(ncy-h/2))+'px,0) scale('+f+')';
+   });
+   live={}; pending=0; gx=ncx; gy=ncy; ghost.style.transform='';
+   clearTimeout(gt); gt=setTimeout(clearGhost,5000);
+  }
+  z=nz; cx=ncx; cy=ncy; draw();
  }
 
  function draw(){
@@ -173,6 +200,12 @@ window.naMap=window.naMap||function(id,cfg){
      // No loading="lazy": we only ever create tiles that are already in view, and a transformed
      // element inside an overflow-hidden box can confuse the lazy heuristic into never loading.
      im=document.createElement('img'); im.alt=''; im.decoding='async'; im.width=T; im.height=T;
+     im._wx=tx*T; im._wy=ty*T; im._z=z; pending++;
+     im.onload=tileDone;
+     // A dropped tile used to leave a permanent empty square: retry it once, a moment later.
+     im.onerror=function(){ var me=this;
+      if(!me._retry){ me._retry=1; setTimeout(function(){ me.src=me.src.split('?')[0]+'?r=1'; },1500); }
+      else { me.style.visibility='hidden'; tileDone(); } };
      im.src=cfg.tile.replace('{z}',z).replace('{x}',wx).replace('{y}',ty);
      im.className='imap-t'; tiles.appendChild(im); live[k]=im;
     }
@@ -180,28 +213,59 @@ window.naMap=window.naMap||function(id,cfg){
     seen[k]=1;
    }
   }
-  for(var k2 in live){ if(!seen[k2]){ live[k2].remove(); delete live[k2]; } }
+  for(var k2 in live){ if(!seen[k2]){ if(!live[k2].complete) tileDone(); live[k2].remove(); delete live[k2]; } }
+  if(ghost.firstChild) ghost.style.transform='translate3d('+(gx-cx)+'px,'+(gy-cy)+'px,0)';
   drawPins(tlx,tly);
  }
+ function tileDone(){ pending=Math.max(0,pending-1); if(!pending&&ghost.firstChild) clearGhost(); }
 
- function drawPins(tlx,tly){
-  if(!pinL.children.length){
-   cfg.pins.forEach(function(p,i){
-    var a=document.createElement('button');
-    a.type='button'; a.className='imap-pin'; a.textContent=p.n;
+ // Pins closer than ~a pin's width merge into one bubble showing how many are there; tapping it
+ // zooms in. Without this a city's 40 restaurants were an unreadable, untappable pile.
+ function cluster(){
+  pinL.innerHTML=''; clusters=[]; cz=z; var R=26;
+  cfg.pins.forEach(function(p){
+   var wx=lon2x(p.lng,z), wy=lat2y(p.lat,z), hit=null;
+   for(var i=0;i<clusters.length;i++){
+    if(Math.abs(clusters[i].x-wx)<R && Math.abs(clusters[i].y-wy)<R){hit=clusters[i];break;}
+   }
+   if(hit) hit.ps.push(p); else clusters.push({x:wx,y:wy,ps:[p]});
+  });
+  clusters.forEach(function(c){
+   var a=document.createElement('button'); a.type='button';
+   if(c.ps.length===1){
+    var p=c.ps[0]; a.className='imap-pin'; a.textContent=p.n;
     a.setAttribute('aria-label',p.name||('Pin '+p.n));
     a.onclick=function(e){e.stopPropagation(); showPop(p);};
-    pinL.appendChild(a);
-   });
-  }
-  var w=W(), h=H();
-  cfg.pins.forEach(function(p,i){
-   var el=pinL.children[i];
-   var px=lon2x(p.lng,z)-tlx, py=lat2y(p.lat,z)-tly;
-   var vis=(px>-30 && px<w+30 && py>-40 && py<h+20);
-   el.hidden=!vis;
-   if(vis) el.style.transform='translate3d('+px+'px,'+py+'px,0) translate(-50%,-100%)';
+   } else {
+    a.className='imap-pin imap-clu'; a.textContent=c.ps.length;
+    a.setAttribute('aria-label',c.ps.length+' places here - tap to zoom in');
+    a.onclick=function(e){e.stopPropagation(); openCluster(c);};
+   }
+   c.el=a; pinL.appendChild(a);
   });
+ }
+ function openCluster(c){
+  if(z>=cfg.maxZ-1){ showMany(c.ps); return; }       // same building: list them instead
+  var nz=Math.min(cfg.maxZ,z+2), f=Math.pow(2,nz-z);
+  applyZoom(nz,c.x*f,c.y*f);
+ }
+ function drawPins(tlx,tly){
+  if(cz!==z) cluster();
+  var w=W(), h=H();
+  clusters.forEach(function(c){
+   var px=c.x-tlx, py=c.y-tly;
+   var vis=(px>-30 && px<w+30 && py>-40 && py<h+20);
+   c.el.hidden=!vis;
+   if(vis) c.el.style.transform='translate3d('+px+'px,'+py+'px,0) translate(-50%,-100%)';
+  });
+ }
+ function showMany(ps){
+  var bits=ps.map(function(p){
+   return '<a class="imap-pop-a" href="/listing/'+p.v+'/'+p.id+'">'+p.n+'. '+esc(p.name)+'</a>';}).join('');
+  pop.innerHTML='<b>'+ps.length+' places here</b>'+'<span class="imap-pop-list">'+bits+'</span>'
+   +'<button type="button" class="imap-pop-x" aria-label="Close">×</button>';
+  pop.querySelector('.imap-pop-x').onclick=function(){pop.hidden=true;};
+  pop.hidden=false;
  }
 
  function showPop(p){
@@ -220,10 +284,9 @@ window.naMap=window.naMap||function(id,cfg){
  function setZoom(nz,ax,ay){
   nz=Math.max(cfg.minZ,Math.min(cfg.maxZ,nz)); if(nz===z) return;
   // keep the point under (ax,ay) fixed while the scale changes
-  var w=W(), h=H(), gx=cx-w/2+(ax===undefined?w/2:ax), gy=cy-h/2+(ay===undefined?h/2:ay);
+  var w=W(), h=H(), ax0=cx-w/2+(ax===undefined?w/2:ax), ay0=cy-h/2+(ay===undefined?h/2:ay);
   var f=Math.pow(2,nz-z);
-  cx=gx*f-((ax===undefined?w/2:ax)-w/2); cy=gy*f-((ay===undefined?h/2:ay)-h/2);
-  z=nz; for(var k in live){live[k].remove(); delete live[k];} tiles.innerHTML=''; draw();
+  applyZoom(nz, ax0*f-((ax===undefined?w/2:ax)-w/2), ay0*f-((ay===undefined?h/2:ay)-h/2));
  }
 
  // --- drag to pan (mouse + touch through pointer events)
@@ -274,9 +337,8 @@ window.naMap=window.naMap||function(id,cfg){
   else if(a==='me'&&navigator.geolocation){
    b.disabled=true;
    navigator.geolocation.getCurrentPosition(function(pos){
-    b.disabled=false; z=Math.max(z,14);
-    cx=lon2x(pos.coords.longitude,z); cy=lat2y(pos.coords.latitude,z);
-    for(var k in live){live[k].remove(); delete live[k];} tiles.innerHTML=''; draw();
+    b.disabled=false; var nz=Math.max(z,14);
+    applyZoom(nz,lon2x(pos.coords.longitude,nz),lat2y(pos.coords.latitude,nz));
    },function(){b.disabled=false;},{timeout:8000});
   }
  });
@@ -296,7 +358,18 @@ window.naMap=window.naMap||function(id,cfg){
 
  // Tiles are only fetched once the <details> is actually open — that is the politeness guarantee.
  var det=box.closest('details');
- function start(){ if(!box.dataset.ready){ box.dataset.ready='1'; fit(); } }
+ // A box measured while still 0px wide (not laid out yet) fitted to nothing and stayed blank:
+ // wait until it has a size.
+ function start(){
+  if(box.dataset.ready) return;
+  if(!W()||!H()){
+   if(window.ResizeObserver){ var ro=new ResizeObserver(function(){ if(W()&&H()){ ro.disconnect(); start(); } });
+    ro.observe(box); }
+   else { setTimeout(start,200); }
+   return;
+  }
+  box.dataset.ready='1'; fit();
+ }
  if(det&&!det.open){ det.addEventListener('toggle',function(){ if(det.open) start(); }); }
  else { start(); }
  var rt; window.addEventListener('resize',function(){ if(!box.dataset.ready)return;
@@ -320,11 +393,18 @@ CSS = """
  .imap-pins{pointer-events:none}
  .imap-t{position:absolute;top:0;left:0;width:256px;height:256px;will-change:transform;
    user-select:none;-webkit-user-drag:none}
- .imap-pin{position:absolute;top:0;left:0;pointer-events:auto;min-width:24px;height:24px;
+ .imap-ghost{will-change:transform}
+ .imap-ghost .imap-t{will-change:auto}
+ /* min-height:0 -- the site-wide 44px tap-target rule for buttons stretched pins into tall bars */
+ .imap-pin{position:absolute;top:0;left:0;pointer-events:auto;min-width:24px;height:24px;min-height:0;
    padding:0 6px;border-radius:12px;border:2px solid #fff;background:var(--brand-strong);
    color:#fff;font:700 11px/20px system-ui,sans-serif;cursor:pointer;
    box-shadow:0 1px 4px rgba(0,0,0,.45);will-change:transform}
  .imap-pin:hover,.imap-pin:focus-visible{background:var(--brand-strong-d);z-index:5}
+ .imap-clu{min-width:32px;height:32px;border-radius:16px;font-size:12.5px;line-height:28px;
+   background:var(--accent-ink,var(--brand-strong));box-shadow:0 0 0 4px rgba(0,0,0,.18),0 1px 4px rgba(0,0,0,.45)}
+ .imap-pop-list{display:block;max-height:150px;overflow:auto;margin-top:4px}
+ .imap-pop-list .imap-pop-a{display:block;margin-top:3px;font-weight:500}
  .imap-ctl{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px;z-index:6}
  .imap-btn{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);
    background:var(--panel);color:var(--ink);font-size:17px;font-weight:700;cursor:pointer;
@@ -363,7 +443,7 @@ _MAX_AGE = 3600
 def head_tags() -> str:
     """What a page needs in <head> to use maps. The script must come BEFORE any markup, because
     each map inline-calls naMap() next to its own container."""
-    return '<link rel="stylesheet" href="/map.css"><script src="/map.js"></script>'
+    return '<link rel="stylesheet" href="/map.css?v=2"><script src="/map.js?v=2"></script>'
 
 
 def map_js(request: Request) -> Response:
