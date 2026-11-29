@@ -65,6 +65,21 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 _ATTEMPTS: dict[str, list[float]] = {}
 
 
+def throttle_ip(request) -> str:
+    """The visitor's own IP for login throttling. Behind nginx, request.client is nginx itself, so
+    every visitor would share ONE bucket (a few bad guesses by anyone - bots included - locked
+    everybody out). Use X-Real-IP, else the LAST X-Forwarded-For hop (the one our proxy appended;
+    earlier hops are client-supplied and spoofable)."""
+    real = (request.headers.get("x-real-ip") or "").strip()
+    if real:
+        return real
+    xff = request.headers.get("x-forwarded-for") or ""
+    hops = [h.strip() for h in xff.split(",") if h.strip()]
+    if hops:
+        return hops[-1]
+    return (request.client.host if request.client else "?") or "?"
+
+
 def too_many_attempts(ip: str, limit: int = 8, window: float = 300.0) -> bool:
     now = time.time()
     xs = [t for t in _ATTEMPTS.get(ip, []) if now - t < window]

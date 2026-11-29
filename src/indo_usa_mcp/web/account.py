@@ -402,7 +402,8 @@ async def google_onetap(request: Request) -> RedirectResponse:
 
 
 def _ip(request: Request) -> str:
-    return (request.client.host if request.client else "?") or "?"
+    from .security import throttle_ip
+    return throttle_ip(request)
 
 
 def _throttled(request: Request, bucket: str, limit: int = 10) -> bool:

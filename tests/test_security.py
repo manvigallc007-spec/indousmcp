@@ -34,6 +34,29 @@ def test_admin_login_throttled(monkeypatch):
     assert c.post("/admin/login", data={"password": "nope"}).status_code == 429
 
 
+def test_admin_lockout_is_per_visitor_behind_proxy(monkeypatch):
+    # Behind nginx every request comes from the proxy's address; one visitor's (or a bot's) bad
+    # guesses must not lock the real admin out.
+    monkeypatch.setattr(settings, "admin_password", "secret")
+    security._ATTEMPTS.clear()
+    c = TestClient(app)
+    bot = {"x-forwarded-for": "6.6.6.6", "x-real-ip": "6.6.6.6"}
+    for _ in range(9):
+        c.post("/admin/login", data={"username": "admin", "password": "nope"}, headers=bot)
+    assert c.post("/admin/login", data={"password": "nope"}, headers=bot).status_code == 429
+    me = {"x-forwarded-for": "1.2.3.4", "x-real-ip": "1.2.3.4"}
+    r = c.post("/admin/login", data={"username": "Admin ", "password": "secret\r"}, headers=me,
+               follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/admin"
+
+
+def test_throttle_ip_ignores_spoofed_first_hop():
+    class R:
+        headers = {"x-forwarded-for": "9.9.9.9, 5.5.5.5"}
+        client = None
+    assert security.throttle_ip(R()) == "5.5.5.5"
+
+
 def test_landing_jsonld_escapes_script_breakout():
     # A listing name containing "</script>" must not break out of the JSON-LD block.
     from indo_usa_mcp.web import landing

@@ -40,8 +40,9 @@ def require_admin(request: Request) -> RedirectResponse | None:
 
 def login_admin(request: Request, username: str, password: str) -> bool:
     if (admin_enabled()
-            and hmac.compare_digest((username or "").strip(), settings.admin_username)
-            and hmac.compare_digest(password or "", settings.admin_password)):
+            # Tolerant of stray spaces / a Windows line ending pasted into .env, and of "Admin".
+            and hmac.compare_digest((username or "").strip().lower(), settings.admin_username.strip().lower())
+            and hmac.compare_digest((password or "").strip(), settings.admin_password.strip())):
         request.session["admin"] = True
         return True
     return False
