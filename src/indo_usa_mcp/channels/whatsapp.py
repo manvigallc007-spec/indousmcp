@@ -126,6 +126,7 @@ def _outcome(res: dict[str, Any]) -> str:
             "unsupported_type": "Please send the poster as a photo or a 1-page PDF.",
             "image_too_small": "That image is too small to read — please send a larger photo.",
             "vision_unavailable": "Poster reading is switched off right now — please try later.",
+            "vision_error": "The poster reader isn't responding right now — please send it again in a few minutes.",
         }.get(res.get("error"), "Sorry, I couldn't read that poster. Please send a clearer photo.")
     out = res.get("message") or ""
     if res.get("url"):

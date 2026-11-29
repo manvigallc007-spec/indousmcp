@@ -465,3 +465,44 @@ def test_posting_is_visible_everywhere_even_before_vision_is_set_up(monkeypatch)
         assert "href='/post'" in client.get(path).text, path
     page = client.get("/post").text
     assert "Drop your poster here" in page
+
+
+def test_model_reply_json_is_parsed_tolerantly():
+    good = {"title": "Diwali Mela", "kind": "event"}
+    for raw in ('{"title": "Diwali Mela", "kind": "event"}',
+                'Here is the JSON:\n```json\n{"title": "Diwali Mela", "kind": "event"}\n```',
+                '```\n{"title": "Diwali Mela", "kind": "event"}\n```',
+                '[{"title": "Diwali Mela", "kind": "event"}]',
+                'Sure! {"title": "Diwali Mela", "kind": "event"} Hope this helps.'):
+        assert posters.parse_json_reply(raw) == good, raw
+    assert posters.parse_json_reply("no json here") is None
+    assert posters.parse_json_reply("") is None
+
+
+def test_vision_retries_without_json_mode_and_reports_the_error(monkeypatch):
+    import httpx
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_api_key", "g")
+    monkeypatch.setattr(settings, "llm_fallback_provider", "gemini")
+    monkeypatch.setattr(settings, "llm_fallback_api_key", "gem")
+    seen = []
+
+    def fake_post(ep, payload):
+        seen.append("response_format" in payload)
+        if "response_format" in payload:
+            req = httpx.Request("POST", "https://x")
+            raise httpx.HTTPStatusError("bad", request=req,
+                                        response=httpx.Response(400, request=req, text="response_format unsupported"))
+        return {"content": '{"title": "x"}'}
+
+    monkeypatch.setattr(assistant, "_post", fake_post)
+    assert assistant.complete_vision("s", "u", b"x", "image/jpeg", json_mode=True) == '{"title": "x"}'
+    assert seen == [True, False]
+
+    def always_fail(ep, payload):
+        req = httpx.Request("POST", "https://x")
+        raise httpx.HTTPStatusError("bad", request=req, response=httpx.Response(403, request=req, text="API key not valid"))
+
+    monkeypatch.setattr(assistant, "_post", always_fail)
+    assert assistant.complete_vision("s", "u", b"x", "image/jpeg", json_mode=True) is None
+    assert assistant.VISION_LAST_ERROR["status"] == 403 and "not valid" in assistant.VISION_LAST_ERROR["error"]

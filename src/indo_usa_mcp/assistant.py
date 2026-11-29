@@ -1032,26 +1032,43 @@ def _vision_endpoints() -> list[dict]:
     return out
 
 
-def complete_vision(system: str, user_text: str, image_bytes: bytes, mime_type: str) -> str | None:
+VISION_LAST_ERROR: dict = {}
+
+
+def complete_vision(system: str, user_text: str, image_bytes: bytes, mime_type: str,
+                    *, json_mode: bool = False) -> str | None:
     """One-shot multimodal completion for poster/flyer understanding, sent only to image-capable
     endpoints (see _vision_endpoints), with the same failover + failure alerting as chat. Returns the
-    model's text, or None if no vision endpoint is set up or every call fails (never raises)."""
+    model's text, or None if no vision endpoint is set up or every call fails (never raises).
+    json_mode asks for a JSON object (response_format); if an endpoint rejects that option the call
+    is retried once without it. The last failure is kept in VISION_LAST_ERROR for `poster-check`."""
     eps = _vision_endpoints()
+    VISION_LAST_ERROR.clear()
     if not eps:
+        VISION_LAST_ERROR.update(error="no_vision_endpoint")
         return None
     data_uri = f"data:{mime_type};base64,{base64.b64encode(image_bytes).decode('ascii')}"
     content = [{"type": "text", "text": user_text},
                {"type": "image_url", "image_url": {"url": data_uri}}]
-    payload = {"messages": [{"role": "system", "content": system},
-                            {"role": "user", "content": content}], "temperature": 0.1}
+    base = {"messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": content}], "temperature": 0.1}
+    variants = [{**base, "response_format": {"type": "json_object"}}, base] if json_mode else [base]
     for ep in eps:
-        try:
-            msg = _post(ep, payload)
-            text = (msg.get("content") or "").strip()
-            if text:
-                return text
-        except Exception as exc:
-            _note_failure(ep, exc)
+        for payload in variants:
+            try:
+                msg = _post(ep, payload)
+                text = (msg.get("content") or "").strip()
+                if text:
+                    return text
+                VISION_LAST_ERROR.update(endpoint=ep["name"], model=ep["model"], error="empty_reply")
+            except Exception as exc:
+                code, detail = _describe(exc)
+                VISION_LAST_ERROR.update(endpoint=ep["name"], model=ep["model"], status=code,
+                                         error=detail[:300])
+                _note_failure(ep, exc)
+                if code == 400 and "response_format" in payload:
+                    continue                  # try again without JSON mode
+                break
     return None
 
 

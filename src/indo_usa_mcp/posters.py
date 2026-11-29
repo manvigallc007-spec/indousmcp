@@ -169,7 +169,9 @@ def normalize_image(data: bytes) -> dict[str, Any]:
                          photos._resample())
     buf = io.BytesIO()
     img.save(buf, format="WEBP", quality=82, method=4)    # no exif passed through -> GPS gone
-    return {"bytes": buf.getvalue(), "w": img.width, "h": img.height,
+    jpg = io.BytesIO()
+    img.convert("RGB").save(jpg, format="JPEG", quality=88)
+    return {"bytes": buf.getvalue(), "jpeg": jpg.getvalue(), "w": img.width, "h": img.height,
             "sha256": hashlib.sha256(data).hexdigest()}
 
 
@@ -208,21 +210,45 @@ _SYSTEM = (
     "Use an empty string for anything not printed.")
 
 
-def extract(image_bytes: bytes) -> dict[str, Any]:
-    """Read a (normalised WebP) poster. Never raises: {'error': code} when it can't."""
+def parse_json_reply(raw: str | None) -> dict | None:
+    """The first JSON object in a model reply, tolerating ```json fences, a sentence before or after
+    it, or a one-element list around it."""
+    t = (raw or "").strip()
+    if not t:
+        return None
+    for cand in (t, t[t.find("{"):t.rfind("}") + 1] if "{" in t and "}" in t else ""):
+        if not cand:
+            continue
+        if cand.startswith("```"):
+            cand = cand.split("\n", 1)[-1].rsplit("```", 1)[0]
+        try:
+            val = json.loads(cand)
+        except Exception:
+            continue
+        if isinstance(val, list) and val and isinstance(val[0], dict):
+            val = val[0]
+        if isinstance(val, dict):
+            return val
+    return None
+
+
+def extract(image_bytes: bytes, mime: str = "image/jpeg") -> dict[str, Any]:
+    """Read a poster. Never raises: {'error': code} when it can't."""
     from . import assistant
-    from .onboard import _strip_json
     if not reading_enabled():
         return {"error": "vision_unavailable"}
     raw = assistant.complete_vision(_SYSTEM, "Read this poster and return the JSON.", image_bytes,
-                                    "image/webp")
+                                    mime, json_mode=True)
     if not raw:
+        _log.warning("poster reading failed: %s", assistant.VISION_LAST_ERROR or "no reply")
+        # the AI service itself failed (bad key, quota, outage) -- not the poster's fault
+        return {"error": "vision_error" if assistant.VISION_LAST_ERROR.get("status") is not None
+                else "extraction_failed"}
+    parsed = parse_json_reply(raw)
+    if parsed is None:
+        _log.warning("poster reading: reply was not JSON: %r", raw[:300])
         return {"error": "extraction_failed"}
-    try:
-        parsed = json.loads(_strip_json(raw))
-    except Exception:
-        return {"error": "extraction_failed"}
-    return parsed if isinstance(parsed, dict) else {"error": "extraction_failed"}
+    return parsed
 
 
 def _s(v: Any, cap: int = 500) -> str | None:
@@ -509,7 +535,7 @@ def process(owner_email: str, data: bytes, *, channel: str = "web",
                         (email, img["sha256"]))
     if same:
         return _result(same, already=True)
-    raw = extract(img["bytes"])
+    raw = extract(img["jpeg"])
     if raw.get("error"):
         return {"ok": False, "error": raw["error"]}
     fields = clean(raw)

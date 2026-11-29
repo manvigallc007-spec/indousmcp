@@ -35,6 +35,7 @@ _ERR = {
     "empty": "That file was empty.",
     "pdf_unsupported": "PDF posters aren't supported on this server yet — please upload a photo.",
     "extraction_failed": "I couldn't read that poster. Please try a clearer, straight-on photo.",
+    "vision_error": "The poster reader isn't responding right now — please try again in a few minutes.",
     "not_found": "That poster wasn't found.",
 }
 

@@ -143,6 +143,7 @@ _ERRORS = {
     "not_an_image": "I couldn't open that attachment — please send it as a photo or PDF.",
     "vision_unavailable": "Poster reading is switched off right now — please try the website later.",
     "extraction_failed": "I couldn't read that poster — please send a clearer photo or use the website.",
+    "vision_error": "The poster reader isn't responding right now — please send it again in a few minutes.",
 }
 
 
