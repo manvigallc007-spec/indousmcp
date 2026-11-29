@@ -1920,7 +1920,15 @@ def _reply_impl(messages: list[dict], geo: dict | None = None, filters: dict | N
     if query and _is_deal_query(query):
         return _deals_reply(query, filters, geo)
     if query and _is_event_query(query):
-        return _events_reply(query, filters, geo)
+        res = _events_reply(query, filters, geo)
+        try:
+            from . import posters as _pp
+            if _pp.enabled():
+                res.setdefault("suggest_add", {"label": "📮 Organizing something? Post your poster free",
+                                               "url": settings.public_web_url.rstrip("/") + "/post"})
+        except Exception:
+            pass
+        return res
     if _needs_location(messages, geo, filters):
         return {"reply": "Which city or area should I look in? For example: “Edison, NJ”, "
                 "“Jersey City”, or “Bay Area”.", "cards": [], "provider": "clarify"}

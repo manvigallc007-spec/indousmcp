@@ -892,9 +892,15 @@ ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefa
 let posterPending=null;
 const flyerFile=document.getElementById('flyerfile');
 function posterReply(content,d){content.innerHTML='';
-  const b=el('div','bubble',(d.message||'Something went wrong.')+(d.question?'\\n\\n'+d.question:''));
+  const pv=d.preview;
+  const b=el('div','bubble',(d.message||'Something went wrong.')+(d.question?'\\n\\n'+d.question:'')
+    +(pv?'\\n\\n'+[pv.title,[pv.kind,pv.category].filter(Boolean).join(' · '),pv.when,pv.where,pv.price].filter(Boolean).join('\\n'):''));
   b.style.whiteSpace='pre-line';content.appendChild(b);
-  if(d.error==='needs_login'){const a=el('a','addcta','Sign in to post →');a.href='/login?next=/';content.appendChild(a);}
+  if(pv&&pv.image){const im=document.createElement('img');im.src=pv.image;im.alt='';
+    im.style.cssText='max-width:220px;border-radius:12px;margin-top:8px;display:block';content.appendChild(im);}
+  (d.signin||[]).forEach(function(s,i){const a=el('a','addcta',s.label);a.href=s.url;if(i)a.style.marginLeft='8px';content.appendChild(a);});
+  if(d.share){const w=el('a','addcta','📣 Share on WhatsApp');w.href=d.share.whatsapp;w.target='_blank';w.rel='noopener';content.appendChild(w);
+    const f=el('a','addcta','Facebook');f.href=d.share.facebook;f.target='_blank';f.rel='noopener';f.style.marginLeft='8px';content.appendChild(f);}
   if(d.post&&d.post.image){const im=document.createElement('img');im.src=d.post.image;im.alt='';
     im.style.cssText='max-width:220px;border-radius:12px;margin-top:8px;display:block';content.appendChild(im);}
   if(d.url){const a=el('a','addcta','View your poster →');a.href=d.url;content.appendChild(a);}
@@ -915,6 +921,10 @@ function answerPoster(text){addUser(text);const content=addBot();content.innerHT
   fetch('/post/'+posterPending+'/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:text})})
     .then(r=>r.json()).then(d=>posterReply(content,d)).catch(function(){posterPending=null;content.innerHTML='';
       content.appendChild(el('div','bubble','Sorry, that didn’t go through.'));});}
+if(__POSTERCLAIM__){hideWelcome();const content=addBot();content.innerHTML='';
+  content.appendChild(el('div','bubble','Publishing the poster you dropped in… 📮'));
+  fetch('/post/claim?from=chat',{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok||d.error!=='draft_expired')posterReply(content,d);else content.remove();})
+    .catch(function(){content.remove();});}
 if(flyerFile){ta.dataset.ph=ta.placeholder;
   flyerFile.addEventListener('change',function(){const f=flyerFile.files&&flyerFile.files[0];flyerFile.value='';sendPoster(f);});
   ['dragenter','dragover'].forEach(e=>document.addEventListener(e,ev=>{if([...(ev.dataTransfer||{}).types||[]].includes('Files')){ev.preventDefault();document.body.classList.add('dropping');}}));
@@ -1018,6 +1028,7 @@ def chat_page(request: Request) -> HTMLResponse:
         "__THEMEHEAD__": head_tags(), "__THEMEBTN__": theme_toggle(),
         "__SKIPLINK__": skip_link("#log"), "__LANG__": i18n.html_lang(), "__TABBAR__": shell.tabbar_html("/", tabs_bar=False),
                 "__MAPHEAD__": mapview.head_tags(),
+        "__POSTERCLAIM__": "true" if (portal_email(request) and request.session.get("poster_draft")) else "false",
         "__HEADER__": shell.header_html("/", compact=True, extra=(            # the chat box IS the search here
             "<button type='button' class='hbtn ghost newchat' onclick='newChat()' aria-label='Start a new chat'>"
             f"{icons.icon('edit', 16)}<span>New chat</span></button>")),

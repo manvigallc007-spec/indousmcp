@@ -39,6 +39,8 @@ _ERR = {
     "vision_error": "The poster reader isn't responding right now — please try again in a few minutes.",
     "not_found": "That poster wasn't found.",
     "internal_error": "Something went wrong on our side reading that poster — please try again.",
+    "draft_expired": "That poster preview has expired — please drop the poster in again.",
+    "guest_limit": "You've read several posters without an account — please sign in to keep going.",
 }
 
 
@@ -67,15 +69,50 @@ def _json_post(p: dict) -> dict:
     }
 
 
-def result_json(res: dict, status: int = 200) -> JSONResponse:
+def share_links(p: dict) -> dict:
+    """Ready-made share links shown right after a poster goes live -- every share is free reach."""
+    url = posters.url_for(p)
+    when = ""
+    if p.get("start_at"):
+        s = p["start_at"].astimezone(posters._tz(p.get("state")))
+        when = f" · {s:%a %b} {s.day}"
+    where = f" · {p['city']}" if p.get("city") else ""
+    text = f"{p.get('title') or 'Check this out'}{when}{where}\n{url}"
+    return {"url": url, "text": text, "whatsapp": "https://wa.me/?text=" + quote(text),
+            "facebook": "https://www.facebook.com/sharer/sharer.php?u=" + quote(url, safe=""),
+            "x": "https://twitter.com/intent/tweet?text=" + quote(text)}
+
+
+def signin_links(nxt: str) -> list[dict]:
+    q = "?next=" + quote(nxt, safe="/")
+    out = []
+    if settings.google_oauth_enabled:
+        out.append({"label": "Continue with Google", "url": "/portal/google" + q, "primary": True})
+    if getattr(settings, "facebook_login_enabled", False):
+        out.append({"label": "Continue with Facebook", "url": "/auth/facebook" + q})
+    out.append({"label": "Sign in with email", "url": "/login" + q})
+    out.append({"label": "Create a free account", "url": "/signup" + q})
+    return out
+
+
+def result_json(res: dict, status: int = 200, *, nxt: str = "/post") -> JSONResponse:
     if not res.get("ok"):
         code = res.get("error")
-        return JSONResponse({"ok": False, "error": code, "message": err_text(code)},
-                            status_code=401 if code == "needs_login" else 400 if status == 200 else status)
+        body = {"ok": False, "error": code, "message": err_text(code)}
+        if code in ("needs_login", "guest_limit"):
+            body["signin"] = signin_links(nxt)
+        return JSONResponse(body, status_code=401 if code in ("needs_login", "guest_limit") else
+                            400 if status == 200 else status)
+    if res.get("guest"):
+        pv = res["preview"]
+        return JSONResponse({"ok": True, "guest": True, "preview": pv, "signin": signin_links(nxt),
+                             "message": "Here's what I read from your poster. Sign in (10 seconds — Google works) "
+                                        "and it goes up right away. Nothing is published until you do."})
     p = res["post"]
     return JSONResponse({"ok": True, "status": p["status"], "message": res.get("message"),
                          "question": res.get("question"), "ask": res.get("ask"), "post": _json_post(p),
-                         "url": posters.path_for(p) if p["status"] == "live" else None})
+                         "url": posters.path_for(p) if p["status"] == "live" else None,
+                         "share": share_links(p) if p["status"] == "live" else None})
 
 
 # =============================================================================== upload API
@@ -87,17 +124,48 @@ async def _read_upload(request: Request) -> bytes | None:
     return await f.read()
 
 
+_GUEST_READS_PER_HOUR = 4
+
+
 async def upload_api(request: Request) -> JSONResponse:
-    """POST multipart 'poster' -> read + decide. Used by /post and by Dost's chat."""
+    """POST multipart 'poster' -> read + decide. Used by /post and by Dost's chat.
+
+    Signed out: the poster is still read and previewed (post first, sign in after) -- throttled per
+    visitor, since each read is an AI call -- and publishes the moment they sign in (see claim_api)."""
     email = portal_email(request)
-    if not email:
-        return result_json({"ok": False, "error": "needs_login"})
+    channel = "chat" if request.query_params.get("from") == "chat" else "web"
+    nxt = "/" if channel == "chat" else "/post"
     data = await _read_upload(request)
     if not data:
-        return result_json({"ok": False, "error": "empty"})
-    channel = "chat" if request.query_params.get("from") == "chat" else "web"
+        return result_json({"ok": False, "error": "empty"}, nxt=nxt)
+    if not email:
+        from .security import record_attempt, throttle_ip, too_many_attempts
+        key = "guestposter:" + throttle_ip(request)
+        if too_many_attempts(key, limit=_GUEST_READS_PER_HOUR, window=3600.0):
+            return result_json({"ok": False, "error": "guest_limit"}, nxt=nxt)
+        record_attempt(key)
+        res = await run_in_threadpool(posters.preview, data, channel=channel)
+        if res.get("ok"):
+            request.session["poster_draft"] = res["token"]
+        return result_json(res, nxt=nxt)
     # reading a poster takes seconds (an AI call): run it off the event loop so the site stays responsive
-    return result_json(await run_in_threadpool(posters.process, email, data, channel=channel))
+    return result_json(await run_in_threadpool(posters.process, email, data, channel=channel), nxt=nxt)
+
+
+def has_draft(request: Request) -> bool:
+    return bool(request.session.get("poster_draft"))
+
+
+async def claim_api(request: Request) -> JSONResponse:
+    """After sign-in: publish the poster read while signed out (token from this browser's session)."""
+    email = portal_email(request)
+    channel = "chat" if request.query_params.get("from") == "chat" else "web"
+    if not email:
+        return result_json({"ok": False, "error": "needs_login"})
+    token = request.session.pop("poster_draft", None)
+    if not token:
+        return result_json({"ok": False, "error": "draft_expired"})
+    return result_json(await run_in_threadpool(posters.claim, token, email, channel=channel))
 
 
 async def answer_api(request: Request) -> JSONResponse:
@@ -161,6 +229,9 @@ _CSS = """
  .msg.err{background:var(--danger-tint,#fdecea)}
  .chans{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:14px;color:var(--ink-2)}
  .chans span{background:var(--panel-2);border-radius:99px;padding:6px 12px}
+ .sgn{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+ .gfacts{display:grid;gap:6px;margin:10px 0}
+ .shr{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0 16px;background:var(--panel)}
 """
 
 _JS = r"""
@@ -190,11 +261,32 @@ const CATS=__CATS__,KINDS=__KINDS__,STATES=__STATES__;
 function opt(map,sel){return Object.entries(map).map(([k,v])=>`<option value="${k}"${k===sel?' selected':''}>${esc(v)}</option>`).join('');}
 function f(p,name,label,type,full){const miss=(p.missing||[]).includes(name==='start_date'?'date':name==='city'||name==='state'?'city':name);
   return `<div class="${full?'full ':''}${miss?'miss':''}"><label>${label}</label><input name="${name}" type="${type||'text'}" value="${esc(p[name])}"></div>`;}
+function signin(list){return '<div class="sgn">'+(list||[]).map(s=>`<a class="btn ${s.primary?'btn-primary':'btn-ghost'}" href="${esc(s.url)}">${esc(s.label)}</a>`).join('')+'</div>';}
+function shareBox(s){if(!s)return '';
+  return `<div class="shr"><b>📣 Share it so more people come</b><div class="sgn">
+  <a class="btn btn-primary" target="_blank" rel="noopener" href="${esc(s.whatsapp)}">WhatsApp</a>
+  <a class="btn btn-ghost" target="_blank" rel="noopener" href="${esc(s.facebook)}">Facebook</a>
+  <a class="btn btn-ghost" target="_blank" rel="noopener" href="${esc(s.x)}">X</a>
+  <button type="button" class="btn btn-ghost" data-copy="${esc(s.url)}">Copy link</button></div>
+  <div class="muted" style="font-size:13px;margin-top:6px">Tip: post it in your community WhatsApp groups — that's where most people find events.</div></div>`;}
+out.addEventListener('click',ev=>{const b=ev.target.closest('[data-copy]');if(!b)return;
+  (navigator.clipboard?navigator.clipboard.writeText(b.dataset.copy):Promise.reject()).then(()=>{b.textContent='Copied ✓';},()=>{prompt('Copy this link',b.dataset.copy);});});
+function guest(d){const v=d.preview||{};
+  const rows=[['What',[v.kind,v.category].filter(Boolean).join(' · ')],['When',v.when],['Where',v.where],['Price',v.price]]
+    .filter(r=>r[1]).map(r=>`<div><span class="muted">${r[0]}</span> ${esc(r[1])}</div>`).join('');
+  out.innerHTML=`<div class="msg ok">${esc(d.message)}</div><div class="pv"><div>${v.image?`<img src="${esc(v.image)}" alt="Your poster">`:''}</div>
+  <div><h2 style="margin:0 0 6px">${esc(v.title||'Your poster')}</h2>${v.description?`<p>${esc(v.description)}</p>`:''}<div class="gfacts">${rows}</div>
+  ${(v.missing||[]).length?'<p class="muted">After you sign in I\'ll ask for the '+esc(v.missing.join(' and '))+'.</p>':''}
+  ${signin(d.signin)}</div></div>`;
+  out.scrollIntoView({behavior:'smooth',block:'start'});}
+if(window.__POSTER_CLAIM){out.innerHTML='<div class="msg">Publishing the poster you dropped in…</div>';
+  fetch('/post/claim',{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok||d.error!=='draft_expired')show(d);else out.innerHTML='';}).catch(()=>{out.innerHTML='';});}
 function show(d){
-  if(!d.ok){out.innerHTML=`<div class="msg err">${esc(d.message)}</div>`+(d.error==='needs_login'?'<p><a class="btn btn-primary" href="/login?next=/post">Sign in</a></p>':'');return;}
+  if(d.ok&&d.guest)return guest(d);
+  if(!d.ok){out.innerHTML=`<div class="msg err">${esc(d.message)}</div>`+(d.signin?signin(d.signin):'');return;}
   const p=d.post,live=d.status==='live';
   let head=`<div class="msg ${live?'ok':''}">${esc(d.message)}${d.question?'<br><b>'+esc(d.question)+'</b>':''}</div>`;
-  if(live)head+=`<p><a class="btn btn-primary" href="${esc(p.url)}">View your poster →</a> <a class="btn btn-ghost" href="/account/posts">My posters</a></p>`;
+  if(live)head+=`<p><a class="btn btn-primary" href="${esc(p.url)}">View your poster →</a> <a class="btn btn-ghost" href="/account/posts">My posters</a></p>`+shareBox(d.share);
   const stMiss=(p.missing||[]).includes('city');
   out.innerHTML=head+`<div class="pv"><div>${p.image?`<img src="${esc(p.image)}" alt="Your poster">`:''}</div>
   <form id="pe"><div class="full"><label>What is it?</label><select name="kind">${opt(KINDS,p.kind)}</select></div>
@@ -245,11 +337,9 @@ def post_page(request: Request) -> HTMLResponse:
              f"{esc(settings.assistant_name)}'s answers.</div></div>")
     signin = ""
     if not email:
-        from .account import onetap_html
-        signin = ("<div class='msg'>You'll need a free account to post (so you can extend, edit or end "
-                  "it later). <a href='/login?next=/post'>Sign in</a> or "
-                  "<a href='/signup?next=/post'>create an account</a> — Google works too.</div>"
-                  + onetap_html("/post"))
+        signin = ("<div class='msg'>No account needed to start — drop your poster in and see what "
+                  f"{esc(settings.assistant_name)} reads. To publish it you'll sign in (Google takes 10 seconds), so you "
+                  "can extend, edit or end it later.</div>")
     elif not posters.reading_enabled():
         signin = ("<div class='msg err'>Poster reading is being switched on — uploads will work "
                   "shortly.</div>")
@@ -264,7 +354,8 @@ def post_page(request: Request) -> HTMLResponse:
             "</div><div class='prog' id='prog' hidden><i></i></div><div id='pout'></div>")
     js = (_JS.replace("__CATS__", json.dumps(posters.CATEGORIES)).replace("__KINDS__", json.dumps(posters.KINDS))
           .replace("__STATES__", json.dumps(_STATES)))
-    body = intro + signin + zone + _channels_html() + steps + f"<script>{js}</script>"
+    claim = "<script>window.__POSTER_CLAIM=1</script>" if email and has_draft(request) else ""
+    body = intro + signin + zone + _channels_html() + steps + claim + f"<script>{js}</script>"
     return shell.page("Post a poster", body, canonical="/post", css=_CSS, width="read", noindex=False)
 
 
@@ -326,6 +417,19 @@ def jsonld(p: dict) -> str:
         if p.get("organizer"):
             data["organizer"] = {"@type": "Organization", "name": p["organizer"],
                                  **({"url": p["website"]} if p.get("website") else {})}
+        x = posters.extras(p)
+        val = posters.price_value(x["price"])
+        if val is not None or x["ticket_url"]:
+            offer = {"@type": "Offer", "url": x["ticket_url"] or url, "priceCurrency": "USD",
+                     "availability": "https://schema.org/InStock"}
+            if val is not None:
+                offer["price"] = f"{val:g}"
+            if p.get("went_live_at"):
+                offer["validFrom"] = _iso(p["went_live_at"])
+            data["offers"] = offer
+            data["isAccessibleForFree"] = val == 0
+        if x["performers"]:
+            data["performer"] = [{"@type": "Person", "name": n} for n in x["performers"]]
         if p.get("recurrence"):
             data["eventSchedule"] = {"@type": "Schedule", "repeatFrequency": "P1W",
                                      "description": p["recurrence"]}
@@ -397,6 +501,13 @@ def public_page(request: Request) -> Response:
                      f"<a href='{esc(maps)}' target='_blank' rel='noopener'>Directions</a></span></div>")
     if p.get("organizer"):
         facts.append(f"<div><span class='k'>👥</span><span>{esc(p['organizer'])}</span></div>")
+    x = posters.extras(p)
+    if x["price"] or x["ticket_url"]:
+        tk = (f" · <a href='{esc(x['ticket_url'])}' target='_blank' rel='noopener nofollow ugc'>Tickets / RSVP</a>"
+              if x["ticket_url"] else "")
+        facts.append(f"<div><span class='k'>🎟</span><span>{esc(x['price'] or '')}{tk}</span></div>")
+    if x["performers"]:
+        facts.append(f"<div><span class='k'>🎤</span><span>{esc(', '.join(x['performers']))}</span></div>")
     if p.get("phone"):
         facts.append(f"<div><span class='k'>📞</span><a href='tel:{esc(p['phone'])}'>{esc(_phone(p['phone']))}</a></div>")
     if p.get("website"):
@@ -939,6 +1050,7 @@ routes = [
     Route("/board", board, methods=["GET"]),
     Route("/post", post_page, methods=["GET"]),
     Route("/post/upload", upload_api, methods=["POST"]),
+    Route("/post/claim", claim_api, methods=["POST"]),
     Route("/post/{id:int}/answer", answer_api, methods=["POST"]),
     Route("/post/{id:int}/save", save_api, methods=["POST"]),
     Route("/post/{id:int}/contact", contact, methods=["POST"]),

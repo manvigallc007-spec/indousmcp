@@ -349,9 +349,57 @@ def test_ended_page_is_kept(env):
     assert "noindex" in client.get(posters.path_for(p)).text
 
 
-def test_upload_api_requires_login_and_works_signed_in(env, monkeypatch):
-    r = client.post("/post/upload", files={"poster": ("p.png", _png(), "image/png")})
-    assert r.status_code == 401 and r.json()["error"] == "needs_login"
+def test_guest_reads_first_then_publishes_on_sign_in(env, monkeypatch):
+    """Post first, sign in after: signed out you get a preview (nothing published); signing in
+    publishes that same draft without a second AI read."""
+    from indo_usa_mcp.web import security
+    security._ATTEMPTS.clear()
+    from starlette.testclient import TestClient
+    from indo_usa_mcp.web import app
+    c = TestClient(app)
+    r = c.post("/post/upload", files={"poster": ("p.png", _png(), "image/png")})
+    d = r.json()
+    assert r.status_code == 200 and d["ok"] and d["guest"] and d["preview"]["title"]
+    assert any("signup" in s["url"] for s in d["signin"])
+    assert not db.query("SELECT 1 FROM posts WHERE lower(owner_email) = %s", (OWNER,))
+    _trust()
+    monkeypatch.setattr(posts_web, "portal_email", lambda req: OWNER)
+    monkeypatch.setattr(posters, "extract", lambda b: (_ for _ in ()).throw(AssertionError("read twice")))
+    assert "__POSTER_CLAIM=1" in c.get("/post").text
+    d = c.post("/post/claim").json()
+    assert d["ok"] and d["status"] == "live" and d["share"]["whatsapp"].startswith("https://wa.me/")
+    assert c.post("/post/claim").json()["error"] == "draft_expired"        # one draft, one publish
+
+
+def test_guest_reads_are_throttled(env):
+    from indo_usa_mcp.web import security
+    security._ATTEMPTS.clear()
+    from starlette.testclient import TestClient
+    from indo_usa_mcp.web import app
+    c = TestClient(app)
+    for _ in range(posts_web._GUEST_READS_PER_HOUR):
+        assert c.post("/post/upload", files={"poster": ("p.png", _png(), "image/png")}).json()["ok"]
+    r = c.post("/post/upload", files={"poster": ("p.png", _png(), "image/png")})
+    assert r.status_code == 401 and r.json()["error"] == "guest_limit" and r.json()["signin"]
+    security._ATTEMPTS.clear()
+
+
+def test_price_and_performers_reach_page_and_jsonld(env, monkeypatch):
+    _trust()
+    raw = dict(posters.extract(b""))
+    raw.update(price="$25 adults / $10 kids", ticket_url="tickets.example.com/garba", performers=["DJ Ravi", "Falguni"])
+    monkeypatch.setattr(posters, "extract", lambda b: dict(raw))
+    p = posters.process(OWNER, _png(color=(10, 20, 30)))["post"]
+    page = client.get(posters.path_for(p)).text
+    assert "$25 adults" in page and "DJ Ravi" in page and "https://tickets.example.com/garba" in page
+    import json as _json, re as _re
+    ev = _json.loads(_re.search(r'<script type="application/ld\+json">(.*?)</script>', page, _re.S).group(1))[0]
+    assert ev["offers"]["price"] == "10" and ev["performer"][0]["name"] == "DJ Ravi"
+    assert "Featuring: DJ Ravi" in posters.kb_text(posters.get(p["id"]))
+    assert posters.price_value("Free entry") == 0.0 and posters.price_value("") is None
+
+
+def test_upload_api_works_signed_in(env, monkeypatch):
     _trust()
     monkeypatch.setattr(posts_web, "portal_email", lambda req: OWNER)
     r = client.post("/post/upload?from=chat", files={"poster": ("p.png", _png(), "image/png")})

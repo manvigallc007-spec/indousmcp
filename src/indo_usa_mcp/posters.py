@@ -281,6 +281,9 @@ _SYSTEM = (
     "recurrence: for classes, e.g. 'Every Saturday 10:00', else empty\n"
     "online: true if it is a virtual / Zoom event, else false\n"
     "venue, address, city, state (2-letter USPS code), phone, email, website, organizer\n"
+    "price: entry / ticket price exactly as printed (e.g. Free, $10, $25 adults / $10 kids), else empty\n"
+    "ticket_url: a link printed for tickets, RSVP or registration, else empty\n"
+    "performers: a list of performer, artist, band, speaker or chief-guest names printed, else []\n"
     "indian_relevance: 0.0-1.0, how clearly this is for or by the Indian / South-Asian community\n"
     "safety: a list with any of adult, violence, hate, political_attack, scam, illegal; empty list "
     "if none\n"
@@ -698,19 +701,150 @@ def _process(owner_email: str, data: bytes, *, channel: str = "web",
     raw = extract(img["jpeg"])
     if raw.get("error"):
         return {"ok": False, "error": raw["error"]}
+    rel = _store(img["bytes"], img.get("thumb"), img.get("share"))
+    return _create(email, channel, rel, img["w"], img["h"], img["sha256"], raw, hints)
+
+
+def _create(email: str, channel: str, rel: str, w: int, h: int, sha: str, raw: dict,
+            hints: dict | None = None) -> dict[str, Any]:
+    """Insert an already-read poster for `email` and decide its status."""
     fields = clean(raw)
     for k, v in (hints or {}).items():            # e.g. an end date typed in the email body
         if k in _COLS and v not in (None, ""):
             fields[k] = v
-    rel = _store(img["bytes"], img.get("thumb"), img.get("share"))
     row = db.query_one(
         f"INSERT INTO posts (owner_email, channel, image_path, image_w, image_h, image_sha256, "
         f"extracted, slug, {', '.join(_COLS)}) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,"
         f"{', '.join(['%s'] * len(_COLS))}) RETURNING *",
-        [email, channel if channel in ("web", "chat", "email", "whatsapp") else "web", rel, img["w"],
-         img["h"], img["sha256"], Jsonb(raw), slugify(fields.get("title") or ""),
+        [email, channel if channel in ("web", "chat", "email", "whatsapp") else "web", rel, w,
+         h, sha, Jsonb(raw), slugify(fields.get("title") or ""),
          *[fields.get(c) for c in _COLS]])
     return _result(_finalize(row))
+
+
+# ---- guests: read the poster BEFORE asking anyone to sign in ("post first, sign in after").
+# The read result is kept as a draft file (never public, never in the DB) keyed by a random token that
+# lives in the visitor's session; signing in then publishes it with no second AI call.
+_DRAFT_DIR = "poster_drafts"
+_DRAFT_TTL_S = 48 * 3600
+
+
+def _draft_file(token: str) -> Path | None:
+    if not token or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", token):
+        return None
+    return Path(settings.upload_dir) / _DRAFT_DIR / f"{token}.json"
+
+
+def _clean_drafts() -> None:
+    import time as _time
+    d = Path(settings.upload_dir) / _DRAFT_DIR
+    if not d.is_dir():
+        return
+    cutoff = _time.time() - _DRAFT_TTL_S
+    for f in d.glob("*.json"):
+        try:
+            if f.stat().st_mtime < cutoff:
+                rel = json.loads(f.read_text(encoding="utf-8")).get("rel")
+                if rel:
+                    for r in (rel, variant_path(rel, "thumb"), variant_path(rel, "share")):
+                        (Path(settings.upload_dir) / r).unlink(missing_ok=True)
+                f.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def preview(data: bytes, *, channel: str = "web") -> dict[str, Any]:
+    """Read a poster for a visitor who isn't signed in. Returns {"ok", "guest", "token", "preview"}
+    or {"ok": False, "error"}. Logged to post_attempts as account 'guest'."""
+    import secrets
+    import time as _time
+    from . import assistant
+    t0 = _time.monotonic()
+    assistant.VISION_LAST_ERROR.clear()
+    try:
+        res = _preview(data)
+    except Exception as exc:
+        _log.exception("poster preview crashed")
+        res = {"ok": False, "error": "internal_error", "_detail": f"{type(exc).__name__}: {exc}"[:300]}
+    if res.get("ok"):
+        token = secrets.token_urlsafe(24)
+        f = _draft_file(token)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(res.pop("_draft")), encoding="utf-8")
+        res["token"] = token
+        _clean_drafts()
+    log = dict(res)
+    if res.get("ok"):
+        log = {"ok": False, "error": "preview", "_detail": "read OK, waiting for sign-in: " + (res["preview"]["title"] or "")}
+    _log_attempt("guest", channel, log, _time.monotonic() - t0)
+    res.pop("_detail", None)
+    return res
+
+
+def _preview(data: bytes) -> dict[str, Any]:
+    if not enabled():
+        return {"ok": False, "error": "disabled"}
+    if not reading_enabled():
+        return {"ok": False, "error": "vision_unavailable"}
+    try:
+        img = normalize_image(data)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    raw = extract(img["jpeg"])
+    if raw.get("error"):
+        return {"ok": False, "error": raw["error"]}
+    rel = _store(img["bytes"], img.get("thumb"), img.get("share"))
+    f = clean(raw)
+    shown = {**f, "extracted": raw}
+    tz = _tz(f.get("state"))
+    when = ""
+    if f.get("start_at"):
+        s = f["start_at"].astimezone(tz)
+        when = f"{s:%a %b} {s.day}, {s.year}" + (" · " + s.strftime("%I:%M %p").lstrip("0") if s.time() != dt.time(0) else "")
+    elif f.get("recurrence"):
+        when = f["recurrence"]
+    where = ", ".join(x for x in (f.get("venue"), f.get("city"), f.get("state")) if x) or ("Online" if f.get("online") else "")
+    return {"ok": True, "guest": True,
+            "_draft": {"rel": rel, "w": img["w"], "h": img["h"], "sha": img["sha256"], "raw": raw},
+            "preview": {"title": f.get("title") or "", "kind": KINDS.get(f["kind"], ""),
+                        "category": CATEGORIES.get(f["category"], ""), "when": when, "where": where,
+                        "description": f.get("description") or "", "price": extras(shown)["price"] or "",
+                        "missing": missing_fields(f), "image": "/uploads/" + variant_path(rel, "thumb")}}
+
+
+def claim(token: str, owner_email: str, *, channel: str = "web") -> dict[str, Any]:
+    """Publish a guest's draft under the account they just signed in with (no second AI read)."""
+    import time as _time
+    t0 = _time.monotonic()
+    email = (owner_email or "").strip().lower()
+    f = _draft_file(token)
+    try:
+        d = json.loads(f.read_text(encoding="utf-8")) if f and f.is_file() else None
+    except Exception:
+        d = None
+    if not email:
+        return {"ok": False, "error": "needs_login"}
+    if not d:
+        return {"ok": False, "error": "draft_expired"}
+    try:
+        if not enabled():
+            res = {"ok": False, "error": "disabled"}
+        elif (lim := limit_error(email)):
+            res = {"ok": False, "error": lim}
+        else:
+            same = db.query_one("SELECT * FROM posts WHERE lower(owner_email) = %s AND image_sha256 = %s "
+                                "AND status NOT IN ('removed','rejected','expired') ORDER BY id DESC LIMIT 1",
+                                (email, d["sha"]))
+            res = (_result(same, already=True) if same else
+                   _create(email, channel, d["rel"], d["w"], d["h"], d["sha"], d["raw"]))
+    except Exception as exc:
+        _log.exception("poster claim crashed")
+        res = {"ok": False, "error": "internal_error", "_detail": f"{type(exc).__name__}: {exc}"[:300]}
+    if res.get("ok"):
+        f.unlink(missing_ok=True)
+    _log_attempt(email, channel, res, _time.monotonic() - t0)
+    res.pop("_detail", None)
+    return res
 
 
 def _finalize(p: dict) -> dict:
@@ -944,6 +1078,28 @@ def _sync_event(p: dict) -> None:
         p["event_id"] = row["id"]
 
 
+def extras(p: dict) -> dict[str, Any]:
+    """Price, ticket link and performers read from the poster (kept in `extracted`; never trusted)."""
+    ex = p.get("extracted") if isinstance(p.get("extracted"), dict) else {}
+    price = _s(ex.get("price"), 120)
+    url = _s(ex.get("ticket_url"), 300)
+    if url and not re.match(r"^https?://", url, re.I):
+        url = ("https://" + url.lstrip("/")) if "." in url and " " not in url else None
+    perf = ex.get("performers")
+    perf = [str(x).strip()[:120] for x in perf if str(x).strip()][:12] if isinstance(perf, list) else []
+    return {"price": price, "ticket_url": url, "performers": perf}
+
+
+def price_value(price: str | None) -> float | None:
+    """The lowest number in a printed price ('$25 adults / $10 kids' -> 10.0, 'Free' -> 0.0)."""
+    if not price:
+        return None
+    if re.search(r"\bfree\b", price, re.I):
+        return 0.0
+    nums = [float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", price)]
+    return min(nums) if nums else None
+
+
 def kb_text(p: dict) -> str:
     parts = [p.get("title"), KINDS.get(p["kind"]), CATEGORIES.get(p["category"]), p.get("description")]
     if p.get("start_at"):
@@ -956,6 +1112,11 @@ def kb_text(p: dict) -> str:
     parts.append(f"Where: {loc}" if loc else ("Where: online" if p.get("online") else None))
     if p.get("organizer"):
         parts.append(f"Organizer: {p['organizer']}")
+    x = extras(p)
+    if x["price"]:
+        parts.append(f"Price: {x['price']}")
+    if x["performers"]:
+        parts.append("Featuring: " + ", ".join(x["performers"]))
     if p.get("text_orig"):
         lbl = "Poster text" if (p.get("lang") or "en") == "en" else f"Original text ({p['lang']})"
         parts.append(f"{lbl}: {p['text_orig']}")
