@@ -453,3 +453,15 @@ def test_chat_page_script_keeps_escaped_newlines(env):
     page = client.get("/").text
     assert r"(d.question?'\n\n'+d.question:'')" in page
     assert 'id="flyerbtn"' in page and "image/heic" in page
+
+
+def test_posting_is_visible_everywhere_even_before_vision_is_set_up(monkeypatch):
+    # the user couldn't find the option: it must not depend on the Gemini key being configured
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_fallback_api_key", "")
+    home = client.get("/").text
+    assert 'id="flyerbtn"' in home and "Post a poster" in home
+    for path in ("/events", "/explore", "/post"):
+        assert "href='/post'" in client.get(path).text, path
+    page = client.get("/post").text
+    assert "Drop your poster here" in page

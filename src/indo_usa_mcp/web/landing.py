@@ -1036,7 +1036,8 @@ def events_page(request: Request) -> HTMLResponse:
     if not rows:
         body = (f"<h1>{html.escape(h1)}</h1><p class='muted'>No upcoming events listed yet — "
                 f"<a href='/chat'>ask the assistant</a> or check back soon. Organizers: publish a "
-                f"public calendar (.ics) and our agents pick it up automatically.</p>")
+                f"public calendar (.ics) and our agents pick it up automatically.</p>"
+                "<p><a class='btn btn-primary' href='/post'>📮 Post your event poster — free</a></p>")
         return _page(f"{h1} · {settings.platform_name}", "Upcoming Indian-American festivals and events.",
                     body, canonical=canon)
 
@@ -1068,6 +1069,7 @@ def events_page(request: Request) -> HTMLResponse:
             f"<h1>{html.escape(h1)}</h1>"
             f"<p class='muted'>{len(rows)} upcoming · festivals, garba, concerts, pujas and more. "
             f"<a href='/chat'>Ask {html.escape(settings.assistant_name)}</a> what's on near you.</p>"
+            "<p><a class='btn btn-primary' href='/post'>📮 Post your event poster — free</a></p>"
             f"{cards}")
     return _page(f"{h1} · {settings.platform_name}",
                  f"Upcoming Indian-American festivals & events in {where} — dates, venues, details.",

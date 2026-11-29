@@ -130,6 +130,7 @@ TOP_CATEGORIES = ["restaurants", "groceries", "sweets", "temples", "studios", "s
                   "events", "professionals"]
 
 COMMUNITY_MENU: list[tuple[str, str, str]] = [
+    ("/post", "upload", "nav_post_poster"),
     ("/today", "sun", "nav_today"), ("/questions", "message", "nav_qa"),
     ("/movies", "film", "nav_movies"), ("/festivals", "sparkles", "nav_festivals"),
     ("/insights", "bar-chart", "nav_insights"), ("/employers", "briefcase", "nav_employers"),
@@ -286,6 +287,7 @@ def header_html(active: str = "", *, search: bool = True, compact: bool = False,
             f"{extra}"
             f"<a class='hbtn ghost explore-btn' href='/explore'>{icon('sparkles', 16)}<span>{_esc(i18n.tr('nav_explore'))}</span></a>"
             f"{_lang_menu(active)}{theme_toggle()}{_account_menu()}"
+            f"<a class='hbtn ghost post-btn' href='/post'>{icon('upload', 16)}<span>{_esc(i18n.tr('nav_post_poster'))}</span></a>"
             f"<a class='hbtn cta' href='/add-business'>{icon('plus', 16)}<span>{_esc(i18n.tr('nav_add_business'))}</span></a>"
             "</div></div>"
             "</header>")
@@ -299,6 +301,7 @@ def header_html(active: str = "", *, search: bool = True, compact: bool = False,
         + (search_form() if search else "<div class='hsearch-gap'></div>") +
         "<div class='hdr-actions'>"
         f"{_lang_menu(active)}{theme_toggle()}{_account_menu()}"
+        f"<a class='hbtn ghost post-btn' href='/post'>{icon('upload', 16)}<span>{_esc(i18n.tr('nav_post_poster'))}</span></a>"
         f"<a class='hbtn cta' href='/add-business'>{icon('plus', 16)}<span>{_esc(i18n.tr('nav_add_business'))}</span></a>"
         "</div></div>"
         f"<div class='hdr-row2 wrap'>{nav_row(active)}</div>"
@@ -410,7 +413,7 @@ CSS = """
  .hdr-compact .hburger{display:inline-flex}
  @media(max-width:760px){.hdr-compact .hdr-row1{flex-wrap:nowrap;gap:8px}.hdr-compact .brand{flex:0 1 auto;min-width:0}
   .hdr-compact .brand-t{overflow:hidden;text-overflow:ellipsis}
-  .hdr-compact .explore-btn span,.hdr-compact .newchat span{display:none}
+  .hdr-compact .explore-btn span,.hdr-compact .newchat span,.hdr-compact .post-btn span{display:none}
   .hdr-compact .explore-btn,.hdr-compact .newchat{padding:8px 10px}}
  @media(max-width:480px){.hdr-compact .brand-t{display:none}}
  @media(max-width:760px){.hdr-compact .hsearch-gap{order:1;flex:1}}
@@ -522,6 +525,8 @@ CSS = """
  .banner.err{background:var(--err-tint);border-color:color-mix(in srgb,var(--err) 25%,transparent)}
  .banner.warn{background:var(--warn-tint);border-color:color-mix(in srgb,var(--warn) 25%,transparent)}
  /* ---- responsive */
+ @media(max-width:1380px){.hdr:not(.hdr-compact) .hbtn.post-btn span{display:none}.hdr:not(.hdr-compact) .hbtn.post-btn{padding:9px 11px}}
+ @media(max-width:1100px){.hdr-compact .hbtn.post-btn span{display:none}.hdr-compact .hbtn.post-btn{padding:9px 11px}}
  @media(max-width:1060px){.hbtn.cta span{display:none}.hbtn.cta{padding:9px 11px}.hbtn.signin span{display:none}.hbtn.signin{padding:9px 11px}}
  @media(max-width:760px){
   .hdr-row1{flex-wrap:wrap;gap:10px;min-height:0;padding-top:10px;padding-bottom:10px}

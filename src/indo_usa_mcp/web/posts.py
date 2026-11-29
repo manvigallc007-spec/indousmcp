@@ -237,19 +237,16 @@ def post_page(request: Request) -> HTMLResponse:
              "<div><b>2 · Check it</b>We fill in the date, place and details for you.</div>"
              f"<div><b>3 · It's live</b>On {esc(settings.platform_name)}, in search and in "
              f"{esc(settings.assistant_name)}'s answers.</div></div>")
+    signin = ""
     if not email:
         from .account import onetap_html
-        body = (intro + steps + "<div class='card' style='padding:20px;text-align:center'>"
-                "<p>Sign in (free) so you can extend, edit or end your posters later.</p>"
-                "<p><a class='btn btn-primary' href='/login?next=/post'>Sign in</a> "
-                "<a class='btn btn-ghost' href='/signup?next=/post'>Create an account</a></p></div>"
-                + onetap_html("/post"))
-        return shell.page("Post a poster", body, desc="Post your Indian community event, class or promotion "
-                          "free — just drop in the poster.", canonical="/post", css=_CSS, width="read")
-    if not posters.reading_enabled():
-        body = intro + ("<div class='msg err'>Poster reading isn't switched on yet on this server — please "
-                        "check back soon.</div>")
-        return shell.page("Post a poster", body, canonical="/post", css=_CSS, width="read")
+        signin = ("<div class='msg'>You'll need a free account to post (so you can extend, edit or end "
+                  "it later). <a href='/login?next=/post'>Sign in</a> or "
+                  "<a href='/signup?next=/post'>create an account</a> — Google works too.</div>"
+                  + onetap_html("/post"))
+    elif not posters.reading_enabled():
+        signin = ("<div class='msg err'>Poster reading is being switched on — uploads will work "
+                  "shortly.</div>")
     accept = posters.ACCEPT_ATTR
     zone = (f"<div class='pz' id='pz' role='button' tabindex='0' aria-label='Choose a poster file'>"
             f"<div class='big'>🖼️</div><h2>Drop your poster here</h2>"
@@ -261,7 +258,7 @@ def post_page(request: Request) -> HTMLResponse:
             "</div><div class='prog' id='prog' hidden><i></i></div><div id='pout'></div>")
     js = (_JS.replace("__CATS__", json.dumps(posters.CATEGORIES)).replace("__KINDS__", json.dumps(posters.KINDS))
           .replace("__STATES__", json.dumps(_STATES)))
-    body = intro + zone + _channels_html() + steps + f"<script>{js}</script>"
+    body = intro + signin + zone + _channels_html() + steps + f"<script>{js}</script>"
     return shell.page("Post a poster", body, canonical="/post", css=_CSS, width="read", noindex=False)
 
 

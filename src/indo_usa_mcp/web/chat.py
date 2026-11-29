@@ -361,7 +361,7 @@ body.empty .composer-inner{box-shadow:0 8px 34px rgba(16,24,40,.12)}
  padding:0 13px;font-weight:600;cursor:pointer;transition:.15s}
 .tbtn:hover,.tbtn.on{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-tint)}
 .ctools .micbtn{width:40px;height:40px;border-radius:999px;font-size:17px}
-.ctools #flyerbtn{width:38px;height:38px;border-radius:999px;font-size:16px}
+.ctools #flyerbtn{font-size:13.5px}
 .voicebtn{height:42px;border-radius:999px;background:var(--accent-fill);border-color:var(--accent-fill);color:var(--on-accent);padding:0 18px}
 .voicebtn:hover{filter:brightness(.93)}
 .send{width:42px;height:42px;border-radius:999px}
@@ -963,10 +963,10 @@ def chat_page(request: Request) -> HTMLResponse:
     festival_html = (f"<div class='today'>{''.join(_pills)}</div>" if _pills else "")
     from .. import posters as _posters
     flyerbtn_html = (
-        '<button class="micbtn" id="flyerbtn" type="button" onclick="document.getElementById(\'flyerfile\').click()" '
-        'title="Post a poster: event, class, promotion or notice" aria-label="Post a poster">📎</button>'
+        '<button class="tbtn" id="flyerbtn" type="button" onclick="document.getElementById(\'flyerfile\').click()" '
+        'title="Post a poster: event, class, promotion or notice" aria-label="Post a poster">📎 <span>Post a poster</span></button>'
         f'<input type="file" id="flyerfile" accept="{_posters.ACCEPT_ATTR}" style="display:none">'
-        if _posters.reading_enabled() else "")
+        if _posters.enabled() else "")
     og_url = base + "/"          # the chat is the homepage
     og_img = f"{base}/og.png"    # raster card (SVG OG images don't render on FB/LinkedIn/WhatsApp/X)
     aname_raw = settings.assistant_name

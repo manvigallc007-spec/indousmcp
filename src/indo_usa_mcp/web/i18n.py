@@ -49,6 +49,7 @@ _T: dict[str, dict[str, str]] = {
     "nav_more": {"en": "More", "hi": "और", "te": "మరిన్ని"},
     # --- the 2026 header: Businesses ▾ · Deals · Events · News · Community ▾ · More ▾
     "nav_businesses": {"en": "Businesses", "hi": "व्यवसाय", "te": "వ్యాపారాలు"},
+    "nav_post_poster": {"en": "Post a poster", "hi": "पोस्टर लगाएँ", "te": "పోస్టర్ పెట్టండి"},
     "nav_explore": {"en": "Explore", "hi": "एक्सप्लोर", "te": "అన్వేషించండి"},
     "nav_ask_dost": {"en": "Ask Dost", "hi": "दोस्त से पूछें", "te": "దోస్త్‌ను అడగండి"},
     "nav_all_categories": {"en": "All categories", "hi": "सभी श्रेणियाँ", "te": "అన్ని వర్గాలు"},
