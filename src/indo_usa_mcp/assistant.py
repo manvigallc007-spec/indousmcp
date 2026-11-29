@@ -1053,23 +1053,37 @@ def complete_vision(system: str, user_text: str, image_bytes: bytes, mime_type: 
     base = {"messages": [{"role": "system", "content": system},
                          {"role": "user", "content": content}], "temperature": 0.1}
     variants = [{**base, "response_format": {"type": "json_object"}}, base] if json_mode else [base]
-    for ep in eps:
+    alts = [m.strip() for m in (settings.llm_vision_alt_models or "").split(",") if m.strip()]
+    targets = [ep for e in eps for ep in [e] + [{**e, "model": m} for m in alts if m != e["model"]]]
+    for ep in targets:
         for payload in variants:
-            try:
-                msg = _post(ep, payload)
-                text = (msg.get("content") or "").strip()
-                if text:
-                    return text
-                VISION_LAST_ERROR.update(endpoint=ep["name"], model=ep["model"], error="empty_reply")
-            except Exception as exc:
-                code, detail = _describe(exc)
-                VISION_LAST_ERROR.update(endpoint=ep["name"], model=ep["model"], status=code,
-                                         error=detail[:300])
-                _note_failure(ep, exc)
-                if code == 400 and "response_format" in payload:
-                    continue                  # try again without JSON mode
-                break
+            for attempt, wait in enumerate(_VISION_RETRY_WAITS + [None]):
+                try:
+                    msg = _post(ep, payload)
+                    text = (msg.get("content") or "").strip()
+                    if text:
+                        return text
+                    VISION_LAST_ERROR.update(endpoint=ep["name"], model=ep["model"], error="empty_reply")
+                    code = None
+                    break
+                except Exception as exc:
+                    code, detail = _describe(exc)
+                    VISION_LAST_ERROR.update(endpoint=ep["name"], model=ep["model"], status=code,
+                                             error=detail[:300], attempts=attempt + 1)
+                    _note_failure(ep, exc)
+                    busy = code in (429, 500, 502, 503, 504) or (code is None and "Timeout" in detail)
+                    if busy and wait is not None:
+                        time.sleep(wait)          # "high demand" spikes usually clear in seconds
+                        continue
+                    break
+            if code == 400 and "response_format" in payload:
+                continue                          # try again without JSON mode
+            break
     return None
+
+
+# Waits (seconds) between retries when the vision model is busy (503 high demand / 429 / timeout).
+_VISION_RETRY_WAITS = [2.0, 5.0]
 
 
 def _explain_http(code: int) -> str:

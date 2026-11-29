@@ -506,3 +506,38 @@ def test_vision_retries_without_json_mode_and_reports_the_error(monkeypatch):
     monkeypatch.setattr(assistant, "_post", always_fail)
     assert assistant.complete_vision("s", "u", b"x", "image/jpeg", json_mode=True) is None
     assert assistant.VISION_LAST_ERROR["status"] == 403 and "not valid" in assistant.VISION_LAST_ERROR["error"]
+
+
+def test_vision_retries_when_the_model_is_busy(monkeypatch):
+    import httpx
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_fallback_provider", "gemini")
+    monkeypatch.setattr(settings, "llm_fallback_api_key", "gem")
+    monkeypatch.setattr(assistant, "_VISION_RETRY_WAITS", [0, 0])
+    calls = []
+
+    def busy_then_ok(ep, payload):
+        calls.append(ep["model"])
+        if len(calls) < 3:
+            req = httpx.Request("POST", "https://x")
+            raise httpx.HTTPStatusError("busy", request=req, response=httpx.Response(503, request=req, text="high demand"))
+        return {"content": '{"title": "ok"}'}
+
+    monkeypatch.setattr(assistant, "_post", busy_then_ok)
+    assert assistant.complete_vision("s", "u", b"x", "image/jpeg") == '{"title": "ok"}'
+    assert len(calls) == 3
+
+    # still busy after the retries -> the alternate model is tried
+    calls.clear()
+    monkeypatch.setattr(settings, "llm_vision_alt_models", "gemini-alt-lite")
+
+    def main_busy(ep, payload):
+        calls.append(ep["model"])
+        if ep["model"] != "gemini-alt-lite":
+            req = httpx.Request("POST", "https://x")
+            raise httpx.HTTPStatusError("busy", request=req, response=httpx.Response(503, request=req, text="high demand"))
+        return {"content": '{"title": "alt"}'}
+
+    monkeypatch.setattr(assistant, "_post", main_busy)
+    assert assistant.complete_vision("s", "u", b"x", "image/jpeg") == '{"title": "alt"}'
+    assert calls[-1] == "gemini-alt-lite" and calls.count(settings.effective_fallback_model) == 3

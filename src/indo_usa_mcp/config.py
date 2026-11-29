@@ -296,6 +296,9 @@ class Settings(BaseSettings):
     # is faster on a no-GPU VPS. A preset sets a sensible default; override here if needed.
     llm_use_tools: bool = True
     llm_timeout_s: int = 60
+    # Extra models to try for poster reading if the vision model stays busy or fails, comma-separated,
+    # same provider/key as the Gemini endpoint (e.g. a "-lite" model). Blank = just retry the main one.
+    llm_vision_alt_models: str = ""
     # Automatic BACKUP LLM. If the main provider fails (model retired, key revoked, outage, rate
     # limit), the same request is retried here, and the admin is emailed about the main one.
     # Blank key = no backup. Default backup is Google Gemini's free tier (key: aistudio.google.com).
