@@ -38,6 +38,7 @@ _ERR = {
     "extraction_failed": "I couldn't read that poster. Please try a clearer, straight-on photo.",
     "vision_error": "The poster reader isn't responding right now — please try again in a few minutes.",
     "not_found": "That poster wasn't found.",
+    "internal_error": "Something went wrong on our side reading that poster — please try again.",
 }
 
 
@@ -653,6 +654,59 @@ async def extend_link_post(request: Request) -> Response:
 
 
 # =============================================================================== admin
+_TEST_RESULT: dict = {}
+
+
+def _admin_health() -> str:
+    from .. import assistant
+    eps = assistant._vision_endpoints()
+    if eps:
+        models = ", ".join(f"{e['name']} ({e['provider']} {e['model']})" for e in eps)
+        state = f"<b style='color:var(--ok,#1e7f4f)'>Poster reading is ON</b> · models in order: {esc(models)}"
+    else:
+        state = ("<b style='color:var(--danger,#c0392b)'>Poster reading is OFF</b> — no image-capable AI key is set. "
+                 "Add <code>LLM_FALLBACK_API_KEY</code> (free Gemini key) to .env and run <code>up -d</code>.")
+    test = ""
+    if _TEST_RESULT:
+        t = _TEST_RESULT
+        if t.get("status") == "ok":
+            p = t.get("parsed") or {}
+            test = (f"<div style='margin-top:8px;color:var(--ok,#1e7f4f)'>✓ Test read OK in {t.get('seconds')}s — "
+                    f"read “{esc(p.get('title') or '')}”, {esc(p.get('city') or '')} {esc(p.get('state') or '')}, "
+                    f"{esc(p.get('start_date') or '')}</div>")
+        else:
+            le = t.get("last_error") or {}
+            test = (f"<div style='margin-top:8px;color:var(--danger,#c0392b)'>✗ Test read FAILED after {t.get('seconds')}s — "
+                    f"{esc(le.get('endpoint', ''))} {esc(le.get('model', ''))}: HTTP {esc(le.get('status') or '-')} "
+                    f"{esc((le.get('error') or t.get('reply_start') or 'no reply')[:300])}</div>")
+    return (f"<div class='lc' style='padding:12px 14px;border:1px solid var(--line);border-radius:10px;margin-bottom:16px'>"
+            f"{state}<form method='post' action='/admin/posts/test' class='inline' style='margin-left:10px'>"
+            "<button>Test poster reading</button></form>"
+            f"<span class='muted'> (sends a small test poster to the AI, takes up to a minute)</span>{test}</div>")
+
+
+def _admin_attempts() -> str:
+    rows = posters.recent_attempts(30)
+    if not rows:
+        return "<p class='muted'>No upload attempts yet.</p>"
+    trs = "".join(
+        f"<tr><td>{esc(r['created_at'].strftime('%b %d %H:%M'))}</td><td>{esc(r.get('email') or '')}</td>"
+        f"<td>{esc(r.get('channel') or '')}</td><td><b>{esc(r['outcome'])}</b></td>"
+        f"<td>{esc(str(r.get('seconds') or ''))}s</td><td style='max-width:520px'>{esc(r.get('detail') or '')}</td>"
+        f"<td>{'#' + str(r['post_id']) if r.get('post_id') else ''}</td></tr>"
+        for r in rows)
+    return ("<div style='overflow-x:auto'><table><tr><th>When (UTC)</th><th>Account</th><th>Via</th><th>Result</th>"
+            f"<th>Time</th><th>Why</th><th>Post</th></tr>{trs}</table></div>")
+
+
+async def admin_test(request: Request) -> Response:
+    if (r := require_admin(request)):
+        return r
+    _TEST_RESULT.clear()
+    _TEST_RESULT.update(await run_in_threadpool(posters.self_test))
+    return RedirectResponse("/admin/posts", status_code=303)
+
+
 async def admin_list(request: Request) -> Response:
     if (r := require_admin(request)):
         return r
@@ -680,10 +734,11 @@ async def admin_list(request: Request) -> Response:
            f"<input name='daily' type='number' min='1' placeholder='per day ({settings.posts_daily_limit})' style='width:120px'> "
            f"<input name='live' type='number' min='1' placeholder='live ({settings.posts_live_limit})' style='width:110px'> "
            "<button>Save</button></form>")
-    body = (f"<h2>Posters waiting for review ({len(rows)})</h2>"
+    body = (_admin_health() + f"<h2>Posters waiting for review ({len(rows)})</h2>"
             + ("".join(card(p) for p in rows) or "<p class='muted'>Nothing waiting.</p>")
             + "<h3 style='margin-top:26px'>Recently live / rejected</h3>"
-            + "".join(card(p, actions=p["status"] == "rejected") for p in recent) + lim)
+            + "".join(card(p, actions=p["status"] == "rejected") for p in recent)
+            + "<h3 style='margin-top:26px'>Recent upload attempts</h3>" + _admin_attempts() + lim)
     return admin_page("Posters", body, active="Posters")
 
 
@@ -888,4 +943,5 @@ routes = [
     Route("/admin/posts/{id:int}/approve", admin_approve, methods=["POST"]),
     Route("/admin/posts/{id:int}/reject", admin_reject, methods=["POST"]),
     Route("/admin/posts/limits", admin_limits, methods=["POST"]),
+    Route("/admin/posts/test", admin_test, methods=["POST"]),
 ]

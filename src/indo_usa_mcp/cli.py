@@ -259,33 +259,9 @@ def cmd_llm_check(args: argparse.Namespace) -> None:
 
 
 def cmd_poster_check(args: argparse.Namespace) -> None:
-    """Draw a simple test poster and run it through poster reading; prints what the model returned
-    or exactly why it failed (HTTP status + the provider's message). Never prints keys."""
-    import datetime as _dt
-    import io
-
-    from PIL import Image, ImageDraw
-
-    from . import assistant, posters
-    from .config import settings
-    img = Image.new("RGB", (800, 1000), (255, 255, 255))
-    d = ImageDraw.Draw(img)
-    day = _dt.date.today() + _dt.timedelta(days=10)
-    for i, line in enumerate(["DIWALI MELA", f"{day:%B} {day.day}, {day.year}  6 PM", "Edison Community Center",
-                              "Edison, NJ", "Food stalls - Garba - Fireworks"]):
-        d.text((60, 120 + i * 120), line, fill=(0, 0, 0), font_size=56)
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG")
-    out = {"vision_enabled": settings.flyer_uploads_enabled,
-           "endpoints": [{"name": e["name"], "provider": e["provider"], "model": e["model"]}
-                         for e in assistant._vision_endpoints()]}
-    raw = assistant.complete_vision(posters._SYSTEM, "Read this poster and return the JSON.",
-                                    buf.getvalue(), "image/jpeg", json_mode=True)
-    out["reply_start"] = (raw or "")[:400]
-    out["parsed"] = posters.parse_json_reply(raw)
-    out["last_error"] = dict(assistant.VISION_LAST_ERROR)
-    out["status"] = "ok" if out["parsed"] else "failed"
-    _print(out)
+    """Read a generated test poster; prints what the model returned or exactly why it failed."""
+    from . import posters
+    _print(posters.self_test())
 
 
 def cmd_osm_verify(args: argparse.Namespace) -> None:

@@ -452,6 +452,8 @@ def review_reasons(p: dict) -> list[str]:
         if dup_post or dup_event:
             reasons.append("duplicate")
     _, _, trusted = _limits(p["owner_email"])
+    trusted = trusted or p["owner_email"].lower() in {
+        e.strip().lower() for e in (settings.posts_trusted_emails or "").split(",") if e.strip()}
     if not trusted:
         had_live = db.query_one("SELECT 1 FROM posts WHERE lower(owner_email) = %s AND id <> %s "
                                 "AND went_live_at IS NOT NULL LIMIT 1", (p["owner_email"], p["id"]))
@@ -526,7 +528,80 @@ def _update(post_id: int, **fields) -> dict:
 def process(owner_email: str, data: bytes, *, channel: str = "web",
             hints: dict | None = None) -> dict[str, Any]:
     """Every channel's entry point. Returns {"ok", "post", "status", "ask", "message"} or
-    {"ok": False, "error": code}."""
+    {"ok": False, "error": code}. Every attempt is logged to post_attempts (Admin -> Posters)."""
+    import time as _time
+    from . import assistant
+    t0 = _time.monotonic()
+    assistant.VISION_LAST_ERROR.clear()
+    try:
+        res = _process(owner_email, data, channel=channel, hints=hints)
+    except Exception as exc:                      # never leave the person with a spinner
+        _log.exception("poster processing crashed")
+        res = {"ok": False, "error": "internal_error", "_detail": f"{type(exc).__name__}: {exc}"[:300]}
+    _log_attempt(owner_email, channel, res, _time.monotonic() - t0)
+    res.pop("_detail", None)
+    return res
+
+
+def _log_attempt(email: str, channel: str, res: dict, seconds: float) -> None:
+    from . import assistant
+    try:
+        post = res.get("post") or {}
+        detail = res.get("_detail")
+        if not detail and not res.get("ok"):
+            le = assistant.VISION_LAST_ERROR
+            if le:
+                detail = f"{le.get('endpoint', '')} {le.get('model', '')}: {le.get('status') or ''} {le.get('error', '')}".strip()
+        elif post.get("status") == "pending":
+            detail = "waiting for review: " + ", ".join(REASON_TEXT.get(r, r) for r in (post.get("review_reason") or "").split(",") if r)
+        elif post.get("status") == "needs_info":
+            detail = "asked for: " + ", ".join(post.get("missing") or [])
+        db.execute("INSERT INTO post_attempts (email, channel, outcome, detail, post_id, seconds) "
+                   "VALUES (%s,%s,%s,%s,%s,%s)",
+                   ((email or "").lower()[:200], channel, post.get("status") if res.get("ok") else res.get("error"),
+                    (detail or "")[:500], post.get("id"), round(seconds, 1)))
+    except Exception:
+        _log.warning("could not log poster attempt", exc_info=True)
+
+
+def recent_attempts(limit: int = 30) -> list[dict]:
+    return db.query("SELECT * FROM post_attempts ORDER BY created_at DESC LIMIT %s", (limit,))
+
+
+def self_test() -> dict[str, Any]:
+    """Read a generated test poster with the configured AI models; says exactly what failed.
+    Used by `cli poster-check` and the Admin -> Posters "Test poster reading" button. No keys shown."""
+    import datetime as _dt
+    import time as _time
+
+    from PIL import Image, ImageDraw
+
+    from . import assistant
+    img = Image.new("RGB", (800, 1000), (255, 255, 255))
+    d = ImageDraw.Draw(img)
+    day = _dt.date.today() + _dt.timedelta(days=10)
+    for i, line in enumerate(["DIWALI MELA", f"{day:%B} {day.day}, {day.year}  6 PM", "Edison Community Center",
+                              "Edison, NJ", "Food stalls - Garba - Fireworks"]):
+        d.text((60, 120 + i * 120), line, fill=(0, 0, 0), font_size=56)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    out: dict[str, Any] = {
+        "reading_enabled": reading_enabled(),
+        "endpoints": [{"name": e["name"], "provider": e["provider"], "model": e["model"]}
+                      for e in assistant._vision_endpoints()]}
+    t0 = _time.monotonic()
+    raw = assistant.complete_vision(_SYSTEM, "Read this poster and return the JSON.", buf.getvalue(),
+                                    "image/jpeg", json_mode=True)
+    out["seconds"] = round(_time.monotonic() - t0, 1)
+    out["reply_start"] = (raw or "")[:400]
+    out["parsed"] = parse_json_reply(raw)
+    out["last_error"] = dict(assistant.VISION_LAST_ERROR)
+    out["status"] = "ok" if out["parsed"] else "failed"
+    return out
+
+
+def _process(owner_email: str, data: bytes, *, channel: str = "web",
+             hints: dict | None = None) -> dict[str, Any]:
     email = (owner_email or "").strip().lower()
     if not enabled():
         return {"ok": False, "error": "disabled"}

@@ -416,7 +416,9 @@ class Settings(BaseSettings):
     posts_max_days: int = 7
     posts_daily_limit: int = 5            # new posters per account per day (admin can raise per account)
     posts_live_limit: int = 10            # live at once per account
-    posts_min_relevance: float = 0.5      # below this "Indian-community related" score -> review
+    posts_min_relevance: float = 0.5
+    # Comma-separated account emails whose posters skip the "first poster" review (e.g. your own).
+    posts_trusted_emails: str = ""      # below this "Indian-community related" score -> review
     posts_fb_autopost: bool = True        # share each newly-live poster on the Facebook Page
     posts_fb_daily_cap: int = 10
     # Gmail inbox people can email posters to. Use a dedicated Gmail account with 2-step verification

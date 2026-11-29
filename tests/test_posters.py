@@ -613,3 +613,43 @@ def test_event_times_show_in_local_time_everywhere(env):
     card = [c for c in out["cards"] if c["name"] == p["title"]][0]
     assert any("7:00 PM" in f for f in card["features"])
     assert card["website"].endswith(posters.path_for(p))
+
+
+def test_upload_attempts_are_logged_with_the_reason(env, monkeypatch):
+    db.execute("DELETE FROM post_attempts WHERE email = %s", (OWNER,))
+    _trust()
+    posters.process(OWNER, _png())                                         # live
+    def failing_read(b, mime="image/jpeg"):
+        assistant.VISION_LAST_ERROR.update(endpoint="backup", model="gemini-x", status=503, error="high demand")
+        return {"error": "vision_error"}
+
+    monkeypatch.setattr(posters, "extract", failing_read)
+    posters.process(OWNER, _png(color=(7, 7, 7)))                          # fails
+    rows = db.query("SELECT * FROM post_attempts WHERE email = %s ORDER BY id", (OWNER,))
+    assert [r["outcome"] for r in rows] == ["live", "vision_error"]
+    assert "503" in rows[1]["detail"] and "high demand" in rows[1]["detail"]
+    db.execute("DELETE FROM post_attempts WHERE email = %s", (OWNER,))
+
+
+def test_crash_returns_an_answer_not_a_spinner(env, monkeypatch):
+    monkeypatch.setattr(posters, "_process", lambda *a, **k: 1 / 0)
+    res = posters.process(OWNER, _png())
+    assert res == {"ok": False, "error": "internal_error"}
+    db.execute("DELETE FROM post_attempts WHERE email = %s", (OWNER,))
+
+
+def test_trusted_emails_skip_first_poster_review(env, monkeypatch):
+    monkeypatch.setattr(settings, "posts_trusted_emails", f"someone@x.com, {OWNER.upper()}")
+    assert posters.process(OWNER, _png())["status"] == "live"
+
+
+def test_admin_page_shows_health_and_test_button(env, monkeypatch):
+    monkeypatch.setattr(posts_web, "require_admin", lambda req: None)
+    monkeypatch.setattr("indo_usa_mcp.web.common._nav_badges", lambda: {})
+    monkeypatch.setattr(posters, "self_test", lambda: {"status": "failed", "seconds": 1.2,
+                        "last_error": {"endpoint": "backup", "model": "gemini-x", "status": 403, "error": "API key not valid"}})
+    page = client.get("/admin/posts").text
+    assert "Poster reading is ON" in page and "Test poster reading" in page
+    client.post("/admin/posts/test")
+    page = client.get("/admin/posts").text
+    assert "Test read FAILED" in page and "API key not valid" in page and "403" in page
