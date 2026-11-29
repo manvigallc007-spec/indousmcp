@@ -555,6 +555,14 @@ def account_saved(request: Request) -> HTMLResponse:
     return shell.page(i18n.tr("nav_saved"), body, noindex=True, css=_ACCT_CSS, active="/account/saved")
 
 
+def _grow(x: dict, email: str) -> str:
+    try:
+        from .business_wizard import checklist_html
+        return checklist_html(x, email)
+    except Exception:
+        return ""
+
+
 def account_business(request: Request) -> HTMLResponse:
     email, resp = _require(request)
     if resp:
@@ -573,6 +581,10 @@ def account_business(request: Request) -> HTMLResponse:
         banner = "<div class='banner ok'>✓ <b>You now manage this listing.</b> An Owner-verified badge shows on its page.</div>"
     elif qp.get("proof"):
         banner = "<div class='banner'>✓ <b>Proof received.</b> We'll check it and email you — usually within a day.</div>"
+    elif qp.get("cal") == "ok":
+        banner = f"<div class='banner ok'>✓ {esc(i18n.tr('gl_cal_ok'))}</div>"
+    elif qp.get("cal") == "bad":
+        banner = f"<div class='banner'>{esc(i18n.tr('gl_cal_bad'))}</div>"
     cards_html = ""
     total_msgs = 0
     for x in owned:
@@ -595,7 +607,7 @@ def account_business(request: Request) -> HTMLResponse:
             f"<a class='btn btn-ghost btn-sm' href='/portal/edit/{x['vertical']}/{x['id']}'>{icon('edit', 14)}Edit details</a>"
             f"<a class='btn btn-ghost btn-sm' href='/portal/listing/{x['vertical']}/{x['id']}#photos'>{icon('camera', 14)}Photos</a>"
             f"<a class='btn btn-ghost btn-sm' href='/listing/{x['vertical']}/{x['id']}' target='_blank'>{icon('eye', 14)}View page</a>"
-            "</div></div>")
+            "</div>" + _grow(x, email) + "</div>")
     pend_subs = [s for s in submissions.list_for_owner(email) if s.get("status") == "pending"]
     pend_claims = ownership.pending_claims(email)
     pending_html = ""

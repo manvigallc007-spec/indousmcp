@@ -76,7 +76,9 @@ def _dost_answer(question_id: int, title: str, body: str, *, city=None, state=No
 
 
 # --------------------------------------------------------------------------- answers + votes
-def add_answer(question_id: int, body: str, author_email: str, ip: str | None = None) -> dict[str, Any]:
+def add_answer(question_id: int, body: str, author_email: str, ip: str | None = None,
+               listing: tuple[str, int] | None = None) -> dict[str, Any]:
+    """`listing` = (vertical, id): a business owner answering as their business (owner-checked)."""
     if not enabled():
         return {"ok": False, "error": "qa_disabled"}
     q = db.query_one("SELECT id, slug, title, asker_email FROM questions "
@@ -91,9 +93,18 @@ def add_answer(question_id: int, body: str, author_email: str, ip: str | None = 
     author = (author_email or "").strip().lower() or None
     ok, reason = reviews._screen(body)
     status = "published" if ok else "pending"
+    lv = lid = None
+    if listing and author:
+        from . import ownership
+        try:
+            if ownership.owns(author, listing[0], int(listing[1])):
+                lv, lid = listing[0], int(listing[1])
+        except Exception:
+            lv = lid = None
     row = db.query_one(
-        "INSERT INTO answers (question_id, body, author_email, status) VALUES (%s,%s,%s,%s) RETURNING id",
-        (question_id, body, author, status))
+        "INSERT INTO answers (question_id, body, author_email, status, listing_vertical, listing_id) "
+        "VALUES (%s,%s,%s,%s,%s,%s) RETURNING id",
+        (question_id, body, author, status, lv, lid))
     if status == "published":
         _bump_answer_count(question_id)
         _notify_asker(q, row["id"], author)
@@ -148,7 +159,7 @@ def get_question(slug: str) -> dict | None:
     if not q:
         return None
     q["answers"] = db.query(
-        "SELECT id, body, author_email, is_ai, upvotes, created_at FROM answers "
+        "SELECT id, body, author_email, is_ai, upvotes, created_at, listing_vertical, listing_id FROM answers "
         "WHERE question_id=%s AND status='published' ORDER BY is_ai DESC, upvotes DESC, created_at ASC",
         (q["id"],))
     return q
@@ -235,10 +246,18 @@ def moderate_answer(answer_id: int, approve: bool) -> None:
         _bump_answer_count(row["question_id"])
 
 
-def unanswered(limit: int = 50) -> list[dict]:
-    """Published questions with no community (non-AI) answer — a demand signal for outreach."""
+def unanswered(limit: int = 50, vertical: str | None = None, city: str | None = None) -> list[dict]:
+    """Published questions with no community (non-AI) answer — a demand signal for outreach. Optional
+    vertical / city narrow it to what a business can answer ("questions near you")."""
+    where, params = ["q.status='published'"], []
+    if vertical:
+        where.append("q.vertical = %s")
+        params.append(vertical)
+    if city:
+        where.append("lower(q.city) = lower(%s)")
+        params.append(city)
     return db.query(
         "SELECT q.id, q.slug, q.title, q.city, q.state, q.vertical FROM questions q "
-        "WHERE q.status='published' AND NOT EXISTS ("
+        f"WHERE {' AND '.join(where)} AND NOT EXISTS ("
         "  SELECT 1 FROM answers a WHERE a.question_id=q.id AND a.status='published' AND NOT a.is_ai) "
-        "ORDER BY q.created_at DESC LIMIT %s", (limit,))
+        "ORDER BY q.created_at DESC LIMIT %s", params + [limit])

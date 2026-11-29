@@ -116,6 +116,40 @@ def _json_post(p: dict) -> dict:
     }
 
 
+def business_card(p: dict, email: str | None) -> dict | None:
+    """The 'grow your business' card after a poster: confirm the listing match / add it pre-filled /
+    claim it / complete the profile (+ weekly repeat). Text is in the viewer's language."""
+    try:
+        from .. import business_link
+        ns = business_link.next_steps(p, email)
+    except Exception:
+        return None
+    if not ns:
+        return None
+    pid = p["id"]
+    if ns["state"] == "match":
+        where = ", ".join(x for x in (ns.get("city"), ns.get("state_code")) if x)
+        return {"state": "match", "text": _t("bz_match_q", name=ns["name"] + (f" ({where})" if where else "")),
+                "sub": _t("bz_match_sub"),
+                "buttons": [{"label": _t("bz_yes"), "action": f"/post/{pid}/link/confirm", "primary": True},
+                            {"label": _t("bz_no"), "action": f"/post/{pid}/link/dismiss"}]}
+    if ns["state"] == "add":
+        return {"state": "add", "text": _t("bz_add", name=ns.get("name") or ""), "sub": _t("bz_add_sub"),
+                "buttons": [{"label": _t("bz_add_btn"), "href": ns["add_url"], "primary": True}]}
+    if ns["state"] == "claim":
+        return {"state": "claim", "text": _t("bz_claim", name=ns["name"]), "sub": _t("bz_claim_sub"),
+                "buttons": [{"label": _t("bz_claim_btn"), "href": ns["claim_url"], "primary": True}]}
+    # owned
+    done = ns["pct"] >= 100
+    card = {"state": "owned", "pct": ns["pct"],
+            "text": _t("bz_done", name=ns["name"]) if done else _t("bz_owned", name=ns["name"], pct=ns["pct"]),
+            "sub": "" if done else (_t("bz_next", what=_t("nk_" + ns["next_key"])) + " " + _t("bz_reward")),
+            "buttons": ([] if done else [{"label": _t("bz_complete_btn"), "href": ns["wizard_url"], "primary": True}])
+            + [{"label": _t("bz_view_listing"), "href": ns["listing_url"]}],
+            "repeat": {"on": ns["repeat"], "label": _t("bz_repeat"), "action": f"/post/{pid}/repeat"}}
+    return card
+
+
 def share_links(p: dict) -> dict:
     """Ready-made share links shown right after a poster goes live -- every share is free reach."""
     url = posters.url_for(p)
@@ -166,7 +200,8 @@ def result_json(res: dict, status: int = 200, *, nxt: str = "/post") -> JSONResp
                          "question": _question(p, res.get("ask"), res.get("question")), "ask": res.get("ask"),
                          "post": _json_post(p),
                          "url": posters.path_for(p) if p["status"] == "live" else None,
-                         "share": share_links(p) if p["status"] == "live" else None})
+                         "share": share_links(p) if p["status"] == "live" else None,
+                         "business": business_card(p, p.get("owner_email"))})
 
 
 # =============================================================================== upload API
@@ -228,6 +263,56 @@ async def share_fallback(request: Request) -> Response:
     if res.get("ok") and res["post"]["status"] == "live":
         return RedirectResponse(posters.path_for(res["post"]), status_code=303)
     return RedirectResponse("/account/posts", status_code=303)
+
+
+async def link_confirm(request: Request) -> JSONResponse:
+    from .. import business_link
+    email = portal_email(request)
+    if not email:
+        return result_json({"ok": False, "error": "needs_login"})
+    res = await run_in_threadpool(business_link.confirm, int(request.path_params["id"]), email)
+    if not res.get("ok"):
+        return result_json(res)
+    p = posters.get(res["post"]["id"])
+    msg = _t("bz_claimed_now") if res.get("claimed_now") else (_t("bz_linked") if res.get("owned") else "")
+    if "application/json" not in (request.headers.get("accept") or ""):
+        return RedirectResponse(res.get("claim_url") or "/account/posts?saved=1", status_code=303)
+    return JSONResponse({"ok": True, "message": msg, "business": business_card(p, email)})
+
+
+async def link_dismiss(request: Request) -> JSONResponse:
+    from .. import business_link
+    email = portal_email(request)
+    if not email:
+        return result_json({"ok": False, "error": "needs_login"})
+    res = await run_in_threadpool(business_link.dismiss, int(request.path_params["id"]), email)
+    if not res.get("ok"):
+        return result_json(res)
+    p = posters.get(res["post"]["id"])
+    if "application/json" not in (request.headers.get("accept") or ""):
+        return RedirectResponse("/account/posts?saved=1", status_code=303)
+    return JSONResponse({"ok": True, "business": business_card({**p, "link_suggested": None}, email)})
+
+
+async def repeat_toggle(request: Request) -> Response:
+    """JSON {on: bool} from the success card, or a plain form post from My posters."""
+    from .. import business_link
+    email = portal_email(request)
+    if not email:
+        return result_json({"ok": False, "error": "needs_login"})
+    is_json = "application/json" in (request.headers.get("content-type") or "")
+    if is_json:
+        try:
+            on = bool((await request.json()).get("on"))
+        except Exception:
+            on = False
+    else:
+        on = (await request.form()).get("on") == "1"
+    res = await run_in_threadpool(business_link.set_repeat, int(request.path_params["id"]), email, on)
+    if is_json:
+        return JSONResponse({"ok": res.get("ok", False), "on": on,
+                             "message": _t("bz_repeat_on" if on else "bz_repeat_off") if res.get("ok") else err_text(res.get("error"))})
+    return RedirectResponse("/account/posts?saved=1", status_code=303)
 
 
 def has_draft(request: Request) -> bool:
@@ -308,6 +393,11 @@ _CSS = """
  .chans{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:14px;color:var(--ink-2)}
  .chans span{background:var(--panel-2);border-radius:99px;padding:6px 12px}
  .sgn{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+ .biz{border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:12px;padding:12px 14px;margin:10px 0 16px;background:var(--panel)}
+ .biz .bar{height:8px;border-radius:99px;background:var(--panel-2);overflow:hidden;margin-top:8px}
+ .biz .bar i{display:block;height:100%;background:var(--brand)}
+ .biz .rep{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}
+ .biz .rep input{width:auto;margin:0}
  .gfacts{display:grid;gap:6px;margin:10px 0}
  .shr{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0 16px;background:var(--panel)}
 """
@@ -349,6 +439,20 @@ function shareBox(s){if(!s)return '';
   <div class="muted" style="font-size:13px;margin-top:6px">${esc(L.sh_tip)}</div></div>`;}
 out.addEventListener('click',ev=>{const b=ev.target.closest('[data-copy]');if(!b)return;
   (navigator.clipboard?navigator.clipboard.writeText(b.dataset.copy):Promise.reject()).then(()=>{b.textContent=L.sh_copied;},()=>{prompt('Copy this link',b.dataset.copy);});});
+function bizCard(b){if(!b)return '';
+  let h=`<div class="biz" id="biz"><b>${esc(b.text)}</b>`;
+  if(b.pct!=null&&b.pct<100)h+=`<div class="bar"><i style="width:${b.pct}%"></i></div>`;
+  if(b.sub)h+=`<div class="muted" style="font-size:14px;margin-top:4px">${esc(b.sub)}</div>`;
+  h+='<div class="sgn">'+(b.buttons||[]).map(x=>x.href?`<a class="btn ${x.primary?'btn-primary':'btn-ghost'}" href="${esc(x.href)}">${esc(x.label)}</a>`
+    :`<button type="button" class="btn ${x.primary?'btn-primary':'btn-ghost'}" data-act="${esc(x.action)}">${esc(x.label)}</button>`).join('')+'</div>';
+  if(b.repeat)h+=`<label class="rep"><input type="checkbox" data-rep="${esc(b.repeat.action)}" ${b.repeat.on?'checked':''}> ${esc(b.repeat.label)}</label>`;
+  return h+'</div>';}
+out.addEventListener('click',ev=>{const a=ev.target.closest('[data-act]');if(!a)return;a.disabled=true;
+  fetch(a.dataset.act,{method:'POST',headers:{'Accept':'application/json'}}).then(r=>r.json()).then(d=>{const box=document.getElementById('biz');if(!box)return;
+    box.outerHTML=(d.message?`<div class="msg ok">${esc(d.message)}</div>`:'')+bizCard(d.business);});});
+out.addEventListener('change',ev=>{const c=ev.target.closest('[data-rep]');if(!c)return;
+  fetch(c.dataset.rep,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:c.checked})})
+    .then(r=>r.json()).then(d=>{if(!d.ok)c.checked=!c.checked;});});
 function guest(d){const v=d.preview||{};
   const rows=[[L.g_what,[v.kind,v.category].filter(Boolean).join(' · ')],[L.g_when,v.when],[L.g_where,v.where],[L.g_price,v.price]]
     .filter(r=>r[1]).map(r=>`<div><span class="muted">${esc(r[0])}</span> ${esc(r[1])}</div>`).join('');
@@ -368,6 +472,7 @@ function show(d){
   const p=d.post,live=d.status==='live';
   let head=`<div class="msg ${live?'ok':''}">${esc(d.message)}${d.question?'<br><b>'+esc(d.question)+'</b>':''}</div>`;
   if(live)head+=`<p><a class="btn btn-primary" href="${esc(p.url)}">${esc(L.b_view)}</a> <a class="btn btn-ghost" href="/account/posts">${esc(L.b_mine)}</a></p>`+shareBox(d.share);
+  head+=bizCard(d.business);
   const stMiss=(p.missing||[]).includes('city');
   out.innerHTML=head+`<div class="pv"><div>${p.image?`<img src="${esc(p.image)}" alt="Your poster">`:''}</div>
   <form id="pe"><div class="full"><label>${esc(L.f_what)}</label><select name="kind">${opt(KINDS,p.kind)}</select></div>
@@ -729,6 +834,10 @@ _MINE_CSS = """
  .mine .ops{display:flex;gap:6px;flex-wrap:wrap}
  .mine .ops form{display:inline}
  .mine .ops button,.mine .ops a{font-size:13px;padding:6px 11px}
+ .mine .bizl{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:14px;
+   border-top:1px dashed var(--line);padding-top:8px}
+ .mine .bizl .btn{font-size:13px;padding:6px 11px}
+ .mine .lk{display:inline;margin:0}
  .ctc{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--panel)}
  .ctc summary{cursor:pointer;font-weight:700}
  .orgf{display:grid;gap:4px;max-width:560px}
@@ -786,10 +895,24 @@ def account_posts(request: Request) -> Response:
                    f"<button class='btn btn-ghost'>{esc(_t('mp_delete'))}</button></form>")
         img = (f"<img src='{esc(posters.thumb_src(p))}' alt='' loading='lazy'>" if p.get("image_path")
                else "<img alt=''>")
+        card = business_card(p, email) if p["status"] in ("live", "pending", "needs_info") else None
+        extra = ""
+        if card:
+            btns = "".join(
+                (f"<a class='btn btn-ghost' href='{esc(b['href'])}'>{esc(b['label'])}</a>" if b.get("href") else
+                 f"<form method='post' action='{esc(b['action'])}' class='lk'><button class='btn btn-ghost'>{esc(b['label'])}</button></form>")
+                for b in card["buttons"])
+            rep = ""
+            if card.get("repeat"):
+                on = card["repeat"]["on"]
+                rep = (f"<form method='post' action='{esc(card['repeat']['action'])}' class='lk'>"
+                       f"<input type='hidden' name='on' value='{'0' if on else '1'}'>"
+                       f"<button class='btn btn-ghost'>{'☑' if on else '☐'} {esc(card['repeat']['label'])}</button></form>")
+            extra = (f"<div class='bizl'><span>{esc(card['text'])}</span> {btns}{rep}</div>")
         items.append(f"<div class='it'>{img}<div><b>{esc(p.get('title') or 'Untitled poster')}</b> "
                      f"<span class='st {esc(p['status'])}'>{esc(_status_lbl(p['status']))}</span>"
                      f"<div class='muted' style='font-size:14px'>{esc(' · '.join(x for x in sub if x))}</div></div>"
-                     f"<div class='ops'>{''.join(ops)}</div></div>")
+                     f"<div class='ops'>{''.join(ops)}</div>{extra}</div>")
     org = posters.org_for(email) or {}
     org_link = (f" Your public page: <a href='{esc(posters.org_path(org))}'>{esc(settings.public_web_url.rstrip('/'))}"
                 f"{esc(posters.org_path(org))}</a>" if org.get("org_slug") else "")
@@ -1301,6 +1424,9 @@ routes = [
     Route("/post/share", share_fallback, methods=["POST"]),
     Route("/post/{id:int}/answer", answer_api, methods=["POST"]),
     Route("/post/{id:int}/save", save_api, methods=["POST"]),
+    Route("/post/{id:int}/link/confirm", link_confirm, methods=["POST"]),
+    Route("/post/{id:int}/link/dismiss", link_dismiss, methods=["POST"]),
+    Route("/post/{id:int}/repeat", repeat_toggle, methods=["POST"]),
     Route("/post/{id:int}/contact", contact, methods=["POST"]),
     Route("/post/{id:int}.ics", ics, methods=["GET"]),
     Route("/post/{id:int}/qr.svg", qr, methods=["GET"]),

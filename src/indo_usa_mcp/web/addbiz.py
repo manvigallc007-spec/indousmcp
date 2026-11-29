@@ -190,24 +190,9 @@ def _fld(label: str, key: str, cand: dict, ph: str = "") -> str:
     return (f"<label>{esc(label)}</label><input name='{key}' value='{esc(cand.get(key) or '')}' placeholder='{esc(ph)}'>")
 
 
-async def new_post(request: Request) -> HTMLResponse:
-    email, resp = _need_login(request)
-    if resp:
-        return resp
-    form = await request.form()
-    vertical = (form.get("vertical") or "").strip()
-    name = (form.get("name") or "").strip()
-    state = (form.get("state") or "").strip()
-    city = (form.get("city") or "").strip()
-    if vertical not in submissions.SUBMITTABLE or not name:
-        return _page("Add your business", "<h2 class='err'>Please enter a business name and category</h2>"
-                     "<p><a href='/add-business/new'>‹ back</a></p>", status=400)
-    website = (form.get("website") or "").strip()
-    try:
-        cand = onboard.lookup(name, city, state, vertical, website=website or None)
-        cand = onboard.ai_fill(vertical, cand)
-    except Exception:
-        cand = {"name": name, "city": city, "state": state, "website": website}
+def _check_page(vertical: str, name: str, city: str, state: str, website: str, cand: dict,
+                from_post: int | None = None) -> HTMLResponse:
+    """The editable 'Check the details' form (shared by the normal flow and 'add from my poster')."""
     cfg = verticals.VERTICALS[vertical]
     photo = (f"<img src='{esc(cand['photo_url'])}' alt='' onerror='this.remove()' style='width:100%;max-height:240px;"
              f"object-fit:cover;border-radius:var(--r-lg);margin:6px 0'>" if cand.get("photo_url") else "")
@@ -226,8 +211,11 @@ async def new_post(request: Request) -> HTMLResponse:
         f"<h1>Check the details</h1><p class='muted'>We pre-filled what we found for <b>{esc(name)}</b>. Fix anything that's off, then confirm.</p>"
         + photo + note +
         "<form class='vf' method='post' action='/add-business/confirm'>"
-        f"<input type='hidden' name='vertical' value='{esc(vertical)}'>"
-        f"<input type='hidden' name='photo_url' value='{esc(cand.get('photo_url') or '')}'>"
+        + ((f"<input type='hidden' name='from_post' value='{int(from_post)}'><label>Category</label><select name='vertical'>"
+            + "".join(f"<option value='{k}'{' selected' if k == vertical else ''}>{esc(verticals.VERTICALS[k]['label'])}</option>"
+                      for k in submissions.SUBMITTABLE) + "</select>")
+           if from_post else f"<input type='hidden' name='vertical' value='{esc(vertical)}'>")
+        + f"<input type='hidden' name='photo_url' value='{esc(cand.get('photo_url') or '')}'>"
         + _fld("Business name", "name", {**cand, "name": cand.get("name") or name})
         + _fld("Address", "address_full", cand)
         + f"<div class='two'><div>{_fld('City', 'city', {**cand, 'city': cand.get('city') or city})}</div>"
@@ -243,6 +231,44 @@ async def new_post(request: Request) -> HTMLResponse:
         "<p class='muted' style='font-size:13px'>By publishing you confirm you're authorised to represent this business. Listings are free; "
         "you can edit or remove yours any time.</p></form>")
     return shell.page(f"Check {name}", body, css=_CSS, noindex=True, active="/add-business")
+
+
+async def new_post(request: Request) -> HTMLResponse:
+    email, resp = _need_login(request)
+    if resp:
+        return resp
+    form = await request.form()
+    vertical = (form.get("vertical") or "").strip()
+    name = (form.get("name") or "").strip()
+    state = (form.get("state") or "").strip()
+    city = (form.get("city") or "").strip()
+    if vertical not in submissions.SUBMITTABLE or not name:
+        return _page("Add your business", "<h2 class='err'>Please enter a business name and category</h2>"
+                     "<p><a href='/add-business/new'>‹ back</a></p>", status=400)
+    website = (form.get("website") or "").strip()
+    try:
+        cand = onboard.lookup(name, city, state, vertical, website=website or None)
+        cand = onboard.ai_fill(vertical, cand)
+    except Exception:
+        cand = {"name": name, "city": city, "state": state, "website": website}
+    return _check_page(vertical, name, city, state, website, cand)
+
+
+def from_poster(request: Request) -> HTMLResponse:
+    """'Add my business' straight from a poster: the check-the-details form, pre-filled from what was
+    read off the poster (name, phone, website, address, city, category)."""
+    from .. import business_link, posters
+    email, resp = _need_login(request)
+    if resp:
+        return resp
+    p = posters.get_owned(int(request.path_params["id"]), email)
+    if not p:
+        return _page("Not found", "<h2>Poster not found</h2><p><a href='/account/posts'>My posters</a></p>", status=404)
+    if p.get("listing_id"):
+        return RedirectResponse(f"/listing/{p['listing_vertical']}/{p['listing_id']}", status_code=303)
+    cand = business_link.prefill(p)
+    return _check_page(cand["vertical"], cand["name"], cand["city"], cand["state"], cand["website"], cand,
+                       from_post=p["id"])
 
 
 async def confirm_post(request: Request) -> HTMLResponse:
@@ -285,6 +311,15 @@ async def confirm_post(request: Request) -> HTMLResponse:
                 indexnow.submit([f"{settings.public_web_url.rstrip('/')}/listing/{vertical}/{ap['record_id']}"])
             except Exception:
                 pass
+            fp = (form.get("from_post") or "").strip()
+            if fp.isdigit():
+                try:
+                    from .. import business_link
+                    business_link.link_new_listing(int(fp), email, vertical, ap["record_id"])
+                except Exception:
+                    pass
+                return RedirectResponse(f"/account/business/{vertical}/{ap['record_id']}/complete?new=1",
+                                        status_code=303)
             return RedirectResponse(f"/account/business?live=1&v={vertical}&id={ap['record_id']}", status_code=303)
         if ap.get("error") == "duplicate":
             submissions.reject(res["id"])
@@ -448,6 +483,7 @@ routes = [
     Route("/add-business/new", new_get, methods=["GET"]),
     Route("/add-business/new", new_post, methods=["POST"]),
     Route("/add-business/confirm", confirm_post, methods=["POST"]),
+    Route("/add-business/from-poster/{id:int}", from_poster, methods=["GET"]),
     Route("/claim/start/{vertical}/{id}", claim_start, methods=["GET"]),
     Route("/claim/domain/{vertical}/{id:int}", claim_domain, methods=["POST"]),
     Route("/claim/email/{vertical}/{id:int}", claim_email, methods=["POST"]),

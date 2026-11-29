@@ -28,6 +28,7 @@ W_VECTOR = 2.0
 W_PROXIMITY = 1.5
 W_FRESHNESS = 1.0
 W_FEATURED = 1.0
+W_COMPLETE = 0.6   # owner-claimed + 100% complete profile: a reward nudge, below featured
 W_RATING = 1.3     # star-rating signal (confidence-weighted; community rating preferred over web)
 W_CONFIDENCE = 0.6  # provenance/source-trust nudge: breaks near-ties toward better-sourced rows
 CONF_BASELINE = 0.5  # only confidence ABOVE this rewards; unknown/low -> neutral (never a penalty)
@@ -159,6 +160,7 @@ def score_row(row: dict, q_norm: str, q_terms: set[str],
     overlap = len(q_terms & (set(name.split()) | tags | cat_tokens))
     keyword = min(overlap / max(len(q_terms), 1), 1.0) if q_terms else 0.0
     featured = 1.0 if row.get("is_featured") else 0.0
+    complete = 1.0 if row.get("profile_complete") else 0.0
 
     return (
         W_EXACT * exact
@@ -167,6 +169,7 @@ def score_row(row: dict, q_norm: str, q_terms: set[str],
         + W_PROXIMITY * proximity_score(distance_mi)
         + W_FRESHNESS * freshness_score(row.get("last_seen_at"))
         + W_FEATURED * featured
+        + W_COMPLETE * complete
         + rating_weight * rating_score(row)
         + W_CONFIDENCE * trust_score(row)
     )
@@ -221,6 +224,26 @@ def _filters(city, state, extra_where):
     return where, params
 
 
+import functools
+
+
+@functools.lru_cache(maxsize=None)
+def _has_profile_cols(table: str) -> bool:
+    try:
+        cols = {r["column_name"] for r in db.query(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = %s", (table,))}
+    except Exception:
+        return False
+    return {"profile_completed_at", "is_claimed"} <= cols
+
+
+def _with_complete(table: str, cols_sql: str) -> str:
+    """Add a `profile_complete` flag (claimed + 100% profile) so rerank can reward it."""
+    if "profile_complete" in cols_sql or not _has_profile_cols(table):
+        return cols_sql
+    return cols_sql + ", (profile_completed_at IS NOT NULL AND is_claimed) AS profile_complete"
+
+
 def text_search(table: str, cols_sql: str, query: str, *, city: str | None = None,
                 state: str | None = None, point: tuple[float, float] | None = None,
                 limit: int = 25, offset: int = 0, extra_where: list | None = None,
@@ -234,6 +257,7 @@ def text_search(table: str, cols_sql: str, query: str, *, city: str | None = Non
     them, so a wider pool is gathered to avoid missing the genuinely-closest matches. Pass
     `nearest_first=False` to force pure hybrid-relevance ordering."""
     offset = max(int(offset), 0)
+    cols_sql = _with_complete(table, cols_sql)
     near = (point is not None) if nearest_first is None else nearest_first
     # An explicit "best/top-rated" request ranks by quality (rating-weighted score), not pure
     # distance — proximity still contributes to the score, so it's "best among the nearby ones".
@@ -281,6 +305,7 @@ def geo_list(table: str, cols_sql: str, *, point: tuple[float, float] | None = N
     whole table, not a hard 'too far' cutoff; pass a smaller value to bound it tightly.
     `offset` pages through the reranked results (agents can fetch limit, then offset=limit for more)."""
     offset = max(int(offset), 0)
+    cols_sql = _with_complete(table, cols_sql)
     ew = list(extra_where or [])
     if tag:
         ew.append(("tags @> %s", [[tag.lower()]]))

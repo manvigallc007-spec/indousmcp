@@ -40,7 +40,7 @@ _RUN_ORDER = [
     "web_enrichment", "osm_verify", "curation", "geo_backfill", "llm_enrichment", "embedding_backfill",
     "featured_expiry", "link_check", "recommendation", "lifecycle", "learning", "knowledge_indexer",
     "demographics", "h1b", "movies", "dealsbanana", "social_poster", "news", "articles", "telegram_digest", "consumer_digest", "notification",
-    "intelligence", "contact_reply", "submission_review", "post_inbox", "post_lifecycle",
+    "intelligence", "contact_reply", "submission_review", "post_inbox", "post_lifecycle", "business_mail",
     "review_moderation", "review_aggregator", "irs_eo",
     "discovery", "outreach", "reporting", "monitoring", "submission",
 ]

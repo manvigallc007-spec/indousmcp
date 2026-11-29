@@ -1247,7 +1247,20 @@ class PostInboxAgent(Agent):
         from ..channels import email_inbox
         return email_inbox.poll()
 
+class BusinessMailAgent(Agent):
+    name = "business_mail"
+    description = ("Business owners: a weekly Monday stats email (views, calls, taps, messages, one next "
+                   "step) when there was activity, and ONE 'finish your profile' email 3 days after a "
+                   "listing is claimed or added from a poster while it's under 60%. Needs SMTP.")
+    default_interval_s = 21600  # every 6 hours (the digest itself only goes out on Mondays, once)
+
+    def run(self, **params: Any) -> dict[str, Any]:
+        from .. import business_mail
+        return business_mail.run()
+
+
 ALL_AGENTS = [
+    BusinessMailAgent(),
     PostLifecycleAgent(),
     PostInboxAgent(),
     DiscoveryAgent(),

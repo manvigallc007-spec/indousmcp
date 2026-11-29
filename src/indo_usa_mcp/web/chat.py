@@ -934,9 +934,22 @@ function posterReply(content,d){content.innerHTML='';
     im.style.cssText='max-width:220px;border-radius:12px;margin-top:8px;display:block';content.appendChild(im);}
   if(d.url){const a=el('a','addcta','View your poster →');a.href=d.url;content.appendChild(a);}
   if(d.ok){const a=el('a','addcta','My posters');a.href='/account/posts';a.style.marginLeft='8px';content.appendChild(a);}
+  if(d.business&&d.post)bizChat(content,d.business,d.post.id);
   posterPending=(d.ok&&d.question&&d.post)?d.post.id:null;
   if(posterPending){ta.placeholder=d.question;}else{ta.placeholder=ta.dataset.ph||ta.placeholder;}
   reveal(content);}
+// After a business poster: ONE follow-up per poster in this chat -- confirm the listing / add it /
+// claim it / finish the profile. Buttons either open a page or post an action and show the next card.
+let bizShown={};
+function bizChat(content,b,pid){if(!b||bizShown[pid])return;bizShown[pid]=1;
+  const box=el('div','bubble','💼 '+b.text+(b.sub?' — '+b.sub:''));box.style.marginTop='10px';content.appendChild(box);
+  (b.buttons||[]).forEach(function(x,i){
+    if(x.href){const a=el('a','addcta',x.label);a.href=x.href;if(i)a.style.marginLeft='8px';content.appendChild(a);return;}
+    const a=el('button','addcta',x.label);a.type='button';if(i)a.style.marginLeft='8px';
+    a.onclick=function(){a.disabled=true;fetch(x.action,{method:'POST',headers:{'Accept':'application/json'}}).then(r=>r.json())
+      .then(function(d){bizShown[pid]=0;const c2=addBot();c2.innerHTML='';if(d.message)c2.appendChild(el('div','bubble',d.message));
+        if(d.business)bizChat(c2,d.business,pid);reveal(c2);}).catch(function(){a.disabled=false;});};
+    content.appendChild(a);});}
 function sendPoster(file){if(!file)return;hideWelcome();addUser('📎 '+(file.name||'poster'));const content=addBot();
   content.innerHTML='';content.appendChild(el('div','bubble','Reading your poster… 🔍'));scroll();
   const fd=new FormData();fd.append('poster',file);

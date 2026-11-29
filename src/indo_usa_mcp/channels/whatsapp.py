@@ -133,6 +133,14 @@ def _outcome(res: dict[str, Any]) -> str:
         out += f"\n{res['url']}"
     if res.get("question"):
         out += f"\n\n{res['question']}"
+    elif res.get("post"):
+        try:
+            from .. import business_link
+            line = business_link.email_line(res["post"])
+            if line:
+                out += f"\n\n{line}"
+        except Exception:
+            pass
     return out
 
 

@@ -95,6 +95,15 @@ async def ask_post(request: Request) -> HTMLResponse:
 
 def _answer_html(a: dict, signed_in: bool) -> str:
     who = (f"<b style='color:var(--accent)'>✨ {_dost_name()}</b>" if a["is_ai"] else "<b>Community</b>")
+    if a.get("listing_id") and a.get("listing_vertical"):
+        try:
+            from .. import verticals
+            biz = verticals.get_record(a["listing_vertical"], int(a["listing_id"]))
+        except Exception:
+            biz = None
+        if biz:
+            who = (f"<b>🏪 <a href='/listing/{_esc(a['listing_vertical'])}/{int(a['listing_id'])}'>{_esc(biz['name'])}</a></b>"
+                   f" <span class='muted'>· business owner</span>")
     vote = ""
     if signed_in and not a["is_ai"]:
         vote = (f"<form method='post' action='/answer/{a['id']}/vote' style='display:inline'>"
@@ -136,8 +145,22 @@ def question_page(request: Request) -> HTMLResponse:
     answers = "".join(_answer_html(a, bool(email)) for a in q["answers"]) \
         or f"<p class='muted'>No answers yet. {'Be the first to answer!' if email else ''}</p>"
     if email:
+        as_sel = ""
+        try:
+            from .. import ownership
+            owned = ownership.owned_by(email)
+        except Exception:
+            owned = []
+        if owned:
+            pick = request.query_params.get("as") or ""
+            opts = "<option value=''>Myself</option>"
+            for o in owned[:20]:
+                key = f"{o['vertical']}:{o['id']}"
+                sel = " selected" if pick == key else ""
+                opts += f"<option value='{key}'{sel}>{_esc(o['name'])}</option>"
+            as_sel = f"<label style='display:block;margin:6px 0'>Answer as <select name='as'>{opts}</select></label>"
         answer_form = (f"<h3 style='margin-top:20px'>Your answer</h3>"
-                       f"<form method='post' action='/q/{_esc(q['slug'])}/answer'>"
+                       f"<form method='post' action='/q/{_esc(q['slug'])}/answer'>" + as_sel +
                        "<textarea name='body' rows='4' required maxlength='2000' style='width:100%' "
                        "placeholder='Share what you know…'></textarea>"
                        "<button type='submit' style='margin-top:8px'>Post answer</button></form>")
@@ -166,8 +189,10 @@ async def answer_post(request: Request) -> HTMLResponse:
     if not q:
         return _page("Not found", "Question not found.", "<h1>Not found</h1>", status=404)
     form = await request.form()
+    as_ = (form.get("as") or "").split(":")
+    listing = (as_[0], int(as_[1])) if len(as_) == 2 and as_[1].isdigit() else None
     qa.add_answer(q["id"], (form.get("body") or ""), email,
-                  ip=(request.client.host if request.client else None))
+                  ip=(request.client.host if request.client else None), listing=listing)
     return RedirectResponse(f"/q/{slug}", status_code=303)
 
 

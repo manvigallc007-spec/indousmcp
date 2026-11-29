@@ -88,16 +88,71 @@ _COMPLETE_FIELDS = ("phone", "email", "website", "address_full", "lat", "photo_u
                     "description", "languages")
 
 
-def _trust_html(r: dict) -> str:
+def _trust_html(r: dict, pct: int | None = None) -> str:
     """A small trust/freshness line: profile completeness + last-updated month + edit CTA."""
-    have = sum(1 for f in _COMPLETE_FIELDS if r.get(f) not in (None, "", []))
-    pct = round(100 * have / len(_COMPLETE_FIELDS))
+    if pct is None:
+        have = sum(1 for f in _COMPLETE_FIELDS if r.get(f) not in (None, "", []))
+        pct = round(100 * have / len(_COMPLETE_FIELDS))
     parts = [f"<span class='muted'>{pct}% complete</span>"]
     upd = r.get("updated_at")
     if hasattr(upd, "strftime"):
         parts.append(f"<span class='muted'>Updated {upd.strftime('%b %Y')}</span>")
     parts.append("<a href='#suggest'>Suggest an edit</a>")
     return "<p class='lmeta' style='font-size:13px'>" + " &nbsp;·&nbsp; ".join(parts) + "</p>"
+
+
+_DAY_NAMES = {"Mo": "Mon", "Tu": "Tue", "We": "Wed", "Th": "Thu", "Fr": "Fri", "Sa": "Sat", "Su": "Sun"}
+
+
+def _profile_html(v: str, prof: dict) -> str:
+    """What the owner added through the profile wizard: hours, menu/services, payments, delivery,
+    catering, socials. Empty sections are skipped."""
+    out = []
+    hj = prof.get("hours_json")
+    raw = hj.get("raw") if isinstance(hj, dict) else None
+    if raw:
+        rows = []
+        for part in raw.split(";"):
+            part = part.strip()
+            if not part:
+                continue
+            d, _, t = part.partition(" ")
+            label = _DAY_NAMES.get(d, d)
+            rows.append(f"<div><b>{html.escape(label)}</b> {html.escape('Closed' if t.strip() == 'off' else t.strip())}</div>")
+        out.append("<h2 style='margin-top:22px'>Hours</h2><div class='hoursg'>" + "".join(rows) + "</div>")
+    items = prof.get("menu_items") or []
+    if items or prof.get("menu_url"):
+        lis = "".join(f"<div class='mi'><span>{html.escape(i.get('name') or '')}"
+                      + (f"<small>{html.escape(i['note'])}</small>" if i.get("note") else "")
+                      + f"</span><b>{html.escape(i.get('price') or '')}</b></div>" for i in items[:24])
+        more = (f"<p><a href='{html.escape(prof['menu_url'])}' rel='nofollow noopener' target='_blank'>Full menu →</a></p>"
+                if prof.get("menu_url") else "")
+        out.append("<h2 style='margin-top:22px'>Menu &amp; services</h2>" + (f"<div class='menu'>{lis}</div>" if lis else "") + more)
+    chips = []
+    pays = {"cash": "Cash", "card": "Cards", "zelle": "Zelle", "venmo": "Venmo", "paypal": "PayPal", "upi": "UPI"}
+    for p in prof.get("payment_methods") or []:
+        chips.append(f"💳 {pays.get(p, p)}")
+    if prof.get("delivery"):
+        chips.append("🚚 Delivery")
+    if prof.get("catering"):
+        chips.append("🍱 Catering")
+    if chips:
+        out.append("<div class='feats' style='margin-top:12px'>" + "".join(f"<span class='fchip'>{html.escape(c)}</span>" for c in chips) + "</div>")
+    soc = prof.get("socials") if isinstance(prof.get("socials"), dict) else {}
+    links = [f"<a href='{html.escape(u)}' rel='nofollow noopener' target='_blank'>{html.escape(k.title())}</a>"
+             for k, u in soc.items() if u and k in ("instagram", "facebook", "youtube")]
+    if links:
+        out.append("<p class='lmeta'>Follow: " + " · ".join(links) + "</p>")
+    return "".join(out)
+
+
+_PROFILE_CSS = """<style>
+.hoursg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 14px;font-size:15px}
+.hoursg b{display:inline-block;width:40px}
+.menu{display:grid;gap:6px;max-width:640px}
+.menu .mi{display:flex;justify-content:space-between;gap:12px;border-bottom:1px dashed var(--line);padding:6px 0}
+.menu .mi small{display:block;color:var(--muted);font-size:13px}
+</style>"""
 
 
 def _suggest_form(vertical: str, listing_id: int) -> str:
@@ -256,6 +311,20 @@ def _save_button(request: Request, v: str, listing_id: int) -> str:
             f"<button style='{_SAVE_CSS}'>♡ Save</button></form>")
 
 
+def _listing_posters_html(v: str, listing_id: int, name: str) -> str:
+    """'Current posters from <business>': live posters linked to this listing."""
+    try:
+        from .. import business_link
+        from . import posts as _posts
+        rows = business_link.listing_posters(v, listing_id)
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    return (f"<style>{_posts.TILE_CSS}</style><h2 style='margin-top:22px'>{html.escape(i18n.tr('bz_posters_from').format(name=name))}</h2>"
+            + _posts.poster_tiles(rows, row=True))
+
+
 def listing_page(request: Request) -> HTMLResponse:
     v = request.path_params["vertical"]
     if v == "events":                          # events are date-based + agent-managed -> calendar
@@ -275,6 +344,12 @@ def listing_page(request: Request) -> HTMLResponse:
     except (ValueError, TypeError):
         return _page("Not found", "Unknown listing.", "<h1>Not found</h1>", status=404)
     r = _fetch(v, listing_id)
+    try:
+        from .. import business_profile as _bp
+        prof = _bp.get(v, listing_id) or {}
+        prof_pct = _bp.score(prof)["pct"] if prof else None
+    except Exception:
+        prof, prof_pct = {}, None
     if not r:
         return _page("Listing not found", "This listing isn't available.",
                      "<h1>Listing not found</h1><p class='muted'>It may have been removed. "
@@ -314,6 +389,8 @@ def listing_page(request: Request) -> HTMLResponse:
         badges += f"<span class='pill pill-deal'>{_ic('ticket', 12)}Deal available</span>"
     if r.get("is_claimed"):
         badges += f"<span class='pill pill-info'>{_ic('badge-check', 12)}{html.escape(tr['owner_verified'])}</span>"
+    if r.get("is_claimed") and prof.get("profile_completed_at"):
+        badges += f"<span class='pill pill-info'>✓ {html.escape(i18n.tr('bz_badge'))}</span>"
     actions = ""
     if r.get("phone"):
         actions += f"<a class='qa trk' data-k='call' href='tel:{html.escape(r['phone'])}'>{_ic('phone', 16)}<span>Call</span></a>"
@@ -321,6 +398,11 @@ def listing_page(request: Request) -> HTMLResponse:
         actions += f"<a class='qa trk' data-k='directions' href='{directions}' target='_blank' rel='noopener'>{_ic('navigation', 16)}<span>Directions</span></a>"
     if r.get("website"):
         actions += f"<a class='qa trk' data-k='website' href='{html.escape(r['website'])}' rel='nofollow' target='_blank'>{_ic('external', 16)}<span>Website</span></a>"
+    if prof.get("whatsapp"):
+        _wa = "".join(ch for ch in prof["whatsapp"] if ch.isdigit())
+        if _wa:
+            actions += (f"<a class='qa trk' data-k='call' href='https://wa.me/{_wa}' target='_blank' rel='noopener'>"
+                        f"{_ic('message', 16)}<span>WhatsApp</span></a>")
     _email = portal_email(request) or ""
     actions += _cards.save_button(v, listing_id, saved=bool(_email and accounts.is_saved(_email, v, listing_id)),
                                   email=_email, back=f"/listing/{v}/{listing_id}")
@@ -356,12 +438,14 @@ def listing_page(request: Request) -> HTMLResponse:
         + photos_mod.gallery_html(v, listing_id, r["name"])
         + mapview.render([r | {"vertical": v}], v, title=f"Map of {r['name']}",
                          height=300, collapsed=False)
-        + _trust_html(r)
+        + _trust_html(r, prof_pct)
         + (f"<p>{html.escape(ai.get('description') or r.get('description') or '')}</p>"
            if (ai.get("description") or r.get("description")) else "")
         + (f"<p class='langs'>🗣 {html.escape(tr['speaks'])}: {html.escape(', '.join(r['languages']))}</p>"
            if r.get("languages") else "")
         + _features_html(r)
+        + (_PROFILE_CSS + _profile_html(v, prof) if prof else "")
+        + _listing_posters_html(v, listing_id, r["name"])
         + f"<h2 style='margin-top:26px'>{html.escape(tr['community_reviews'])}</h2>"
         + (f"<div class='banner'>💬 {html.escape(ai['review_summary'])}</div>"
            if ai.get("review_summary") else "")

@@ -8,12 +8,12 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from ..channels import whatsapp
 from ..config import settings
-from . import (account, addbiz, admin, admin_content, api, chat, community_web, errors, home, images,
+from . import (account, addbiz, admin, admin_content, api, business_wizard, chat, community_web, errors, home, images,
                landing, me, pages, portal, posts, i18n, mapview, public, qa_web, reviews, shell, theme, today_web)
 from .pageviews import PageviewMiddleware
 from .security import SecurityHeadersMiddleware
 
-routes = [*home.routes, *images.routes, *account.routes, *posts.routes, *whatsapp.routes, *addbiz.routes, *public.routes, *chat.routes, *landing.routes, *admin.routes, *admin_content.routes,
+routes = [*home.routes, *images.routes, *business_wizard.routes, *account.routes, *posts.routes, *whatsapp.routes, *addbiz.routes, *public.routes, *chat.routes, *landing.routes, *admin.routes, *admin_content.routes,
           *portal.routes, *me.routes, *today_web.routes, *qa_web.routes, *api.routes, *pages.routes,
           *reviews.routes, *community_web.routes, *theme.routes, *mapview.routes, *i18n.routes,
           *shell.routes, *errors.routes]

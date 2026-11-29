@@ -594,8 +594,9 @@ def image_url(p: dict) -> str | None:
 
 
 def _update(post_id: int, **fields) -> dict:
-    if "extracted" in fields and fields["extracted"] is not None:
-        fields["extracted"] = Jsonb(fields["extracted"])
+    for k in ("extracted", "link_suggested"):
+        if k in fields and fields[k] is not None:
+            fields[k] = Jsonb(fields[k])
     sets = ", ".join(f"{k} = %s" for k in fields)
     return db.query_one(f"UPDATE posts SET {sets}, updated_at = now() WHERE id = %s RETURNING *",
                         [*fields.values(), post_id])
@@ -1024,6 +1025,12 @@ def publish(p: dict, *, base: dt.datetime | None = None) -> dict:
     p = _update(p["id"], status="live", expires_at=exp, ended_at=None,
                 went_live_at=p.get("went_live_at") or now, review_reason=None,
                 fb_state=(p.get("fb_state") or ("queued" if settings.posts_fb_autopost else None)))
+    try:
+        from . import business_link
+        p = business_link.suggest(p)
+        business_link.sync_offer(p)
+    except Exception:
+        _log.warning("business link failed for poster %s", p["id"], exc_info=True)
     _sync_everywhere(p)
     if first:
         _notify_owner_live(p)
@@ -1187,6 +1194,11 @@ def hide(p: dict, status: str, note: str | None = None) -> dict:
     p = _update(p["id"], status=status, ended_at=_now(),
                 **({"review_reason": note} if note is not None else {}))
     _hide_everywhere(p)
+    try:
+        from . import business_link
+        business_link.sync_offer(p)
+    except Exception:
+        pass
     return p
 
 
@@ -1212,6 +1224,11 @@ def extend(post_id: int, owner_email: str) -> dict[str, Any]:
                 reminder_sent_at=None, status="live", ended_at=None)
     if was_expired:
         _sync_everywhere(p)
+    try:
+        from . import business_link
+        business_link.sync_offer(p)
+    except Exception:
+        pass
     return {"ok": True, "post": p, "expires_at": new}
 
 
@@ -1242,10 +1259,25 @@ def delete(post_id: int, owner_email: str) -> dict[str, Any]:
 
 
 def expire_due() -> dict[str, int]:
+    """Take down posters whose time is up -- except weekly auto-repeat ones from a verified owner,
+    which roll on another week (never past the event itself)."""
+    from . import business_link
     rows = db.query("SELECT * FROM posts WHERE status = 'live' AND expires_at <= now()")
+    expired = repeated = 0
     for p in rows:
+        if business_link.should_repeat(p):
+            new = max(_now(), p["expires_at"]) + dt.timedelta(days=max(1, settings.posts_max_days))
+            end = event_end(p)
+            if end and new > end:
+                new = end
+            p = _update(p["id"], expires_at=new, extend_count=(p.get("extend_count") or 0) + 1,
+                        reminder_sent_at=None)
+            business_link.sync_offer(p)
+            repeated += 1
+            continue
         hide(p, "expired")
-    return {"expired": len(rows)}
+        expired += 1
+    return {"expired": expired, "repeated": repeated}
 
 
 def extend_token(p: dict) -> str:
@@ -1287,6 +1319,13 @@ def _notify_owner_live(p: dict) -> None:
             f"It stays up until {exp}. We'll email you a day before so you can extend it another "
             f"{settings.posts_max_days} days with one click.\n\n{_share_lines(p)}\n"
             f"Edit or end it any time: {_base()}/account/posts\n")
+    try:
+        from . import business_link
+        line = business_link.email_line(p)
+        if line:
+            body += f"\n{line}\n"
+    except Exception:
+        pass
     _send(p["owner_email"], f"Your poster is live: {p['title']}", body)
     try:
         from .channels import whatsapp
@@ -1296,7 +1335,7 @@ def _notify_owner_live(p: dict) -> None:
 
 
 def remind_due() -> dict[str, int]:
-    rows = db.query("SELECT * FROM posts WHERE status = 'live' AND reminder_sent_at IS NULL "
+    rows = db.query("SELECT * FROM posts WHERE status = 'live' AND reminder_sent_at IS NULL AND NOT auto_repeat "
                     "AND expires_at > now() AND expires_at <= now() + interval '24 hours'")
     sent = 0
     for p in rows:
@@ -1309,6 +1348,13 @@ def remind_due() -> dict[str, int]:
         body = (f"Namaste!\n\nYour poster “{p['title']}” comes down tomorrow.\n\n"
                 f"Keep it up another {settings.posts_max_days} days (one click):\n{link}\n\n"
                 f"View it: {url_for(p)}\nManage your posters: {_base()}/account/posts\n")
+        try:
+            from . import business_link
+            line = business_link.email_line(p)
+            if line:
+                body += f"\n{line}\n"
+        except Exception:
+            pass
         _send(p["owner_email"], f"Extend your poster? {p['title']}", body)
         try:
             from .channels import whatsapp
@@ -1468,6 +1514,11 @@ def run_fb_queue() -> dict[str, Any]:
             _log.warning("facebook share failed for post %s: %s", p["id"], exc)
             _update(p["id"], fb_state="failed")
             out["failed"] += 1
+    try:
+        from . import business_profile
+        out["welcome"] = business_profile.run_fb_welcome(room - out["posted"] - out["failed"])
+    except Exception:
+        _log.warning("facebook welcome posts failed", exc_info=True)
     return out
 
 

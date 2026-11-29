@@ -130,6 +130,14 @@ def _outcome_text(res: dict[str, Any]) -> tuple[str, str]:
         lines.append(res["url"])
     if res.get("question"):
         lines += ["", res["question"], "Just reply to this email with the answer."]
+    if p and not res.get("question"):
+        try:
+            from .. import business_link
+            line = business_link.email_line(p)
+            if line:
+                lines += ["", line]
+        except Exception:
+            pass
     lines += ["", f"Manage your posters: {settings.public_web_url.rstrip('/')}/account/posts"]
     return f"{tag} {p.get('title') or 'Your poster'}".strip(), "\n".join(lines)
 
