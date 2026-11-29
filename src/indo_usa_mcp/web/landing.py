@@ -1062,8 +1062,8 @@ def events_page(request: Request) -> HTMLResponse:
             page = html.escape(_posters.path_for(post))
             link = f"<a href='{page}'>See the poster &amp; details →</a>"
             if post.get("image_path"):
-                thumb = (f"<a href='{page}' style='float:right;margin:0 0 8px 14px'><img src='/uploads/"
-                         f"{html.escape(post['image_path'])}' alt='' loading='lazy' style='width:96px;height:128px;"
+                thumb = (f"<a href='{page}' style='float:right;margin:0 0 8px 14px'><img src='"
+                         f"{html.escape(_posters.thumb_src(post))}' alt='' loading='lazy' style='width:96px;height:128px;"
                          "object-fit:cover;border-radius:10px;border:1px solid var(--line)'></a>")
             r = {**r, "website": _posters.url_for(post)}
         cards += (f"<div class='lc' style='overflow:hidden'>{thumb}<div class='meta'>{html.escape(_when(_local(r.get('start_at'), r.get('state'))))}</div>"
@@ -1350,6 +1350,21 @@ def llms_full_txt(request: Request) -> Response:
         parts.append(f"### {art['title']}")
         parts.append((art.get("text") or "").strip())
         parts.append("")
+    # Fresh, dated community posters (events, classes, promotions, notices) as plain text -- the
+    # same text Dost searches -- so answer engines can cite them. Best effort: never breaks the export.
+    try:
+        from .. import posters
+        rows = posters.live(limit=300)
+        if rows:
+            parts += ["## Community posters (live now)", "",
+                      f"Uploaded by the community and read from the poster image. Browse: {base}/board", ""]
+            for p in rows:
+                parts.append(f"### {p['title']}")
+                parts.append(f"URL: {posters.url_for(p)}")
+                parts.append(posters.kb_text(p))
+                parts.append("")
+    except Exception:
+        pass
     return Response("\n".join(parts), media_type="text/plain; charset=utf-8")
 
 

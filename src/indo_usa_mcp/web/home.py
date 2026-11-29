@@ -180,7 +180,7 @@ def _events(city: str, state: str) -> str:
             when = dt.strftime("%a · %I:%M %p").replace(" 0", " ") if hasattr(dt, "strftime") else ""
             loc = ", ".join(x for x in (e.get("venue_name"), e.get("city")) if x)
             post = by_event.get(e["id"])
-            eimg = f"/uploads/{post['image_path']}" if post and post.get("image_path") else images.event_image(e)
+            eimg = _posters.thumb_src(post) if post and post.get("image_path") else images.event_image(e)
             href = _posters.path_for(post) if post else "/events"
             media = (f"<span class='e-img'><img src='{eimg}' alt='' loading='lazy'>"
                      f"<span class='e-date'><b>{day}</b><span>{mon}</span></span></span>" if eimg else

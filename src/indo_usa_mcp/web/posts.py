@@ -322,7 +322,7 @@ def jsonld(p: dict) -> str:
             "location": place,
         }
         if img:
-            data["image"] = [img]
+            data["image"] = [x for x in (img, posters.share_image_url(p)) if x]
         if p.get("organizer"):
             data["organizer"] = {"@type": "Organization", "name": p["organizer"],
                                  **({"url": p["website"]} if p.get("website") else {})}
@@ -334,13 +334,16 @@ def jsonld(p: dict) -> str:
     else:
         data = {"@context": "https://schema.org", "@type": "WebPage", "name": p["title"], "url": url,
                 "description": p.get("description") or p["title"],
+                "text": (p.get("text_orig") or "")[:3000] or None,
+                "inLanguage": p.get("lang") or "en",
                 "datePublished": _iso(p.get("went_live_at")), "expires": _iso(p.get("expires_at"))}
         if img:
             data["primaryImageOfPage"] = {"@type": "ImageObject", "contentUrl": img}
+        data = {k: v for k, v in data.items() if v is not None}
     crumbs = {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
         {"@type": "ListItem", "position": 1, "name": "Home", "item": settings.public_web_url.rstrip("/") + "/"},
         {"@type": "ListItem", "position": 2, "name": "Events" if p["kind"] in ("event", "class") else "Community posts",
-         "item": settings.public_web_url.rstrip("/") + ("/events" if p["kind"] in ("event", "class") else "/post")},
+         "item": settings.public_web_url.rstrip("/") + ("/events" if p["kind"] in ("event", "class") else "/board")},
         {"@type": "ListItem", "position": 3, "name": p["title"], "item": url}]}
     return json.dumps([data, crumbs], ensure_ascii=False, default=str).replace("<", "\\u003c")
 
@@ -413,9 +416,13 @@ def public_page(request: Request) -> Response:
                    "<label>Message</label><textarea name='body' rows='4' required maxlength='2000'></textarea>"
                    + captcha_field() + "<button type='submit' class='btn btn-primary'>Send</button></form></details>")
     orig = ""
-    if p.get("text_orig") and (p.get("lang") or "en") != "en":
-        orig = (f"<details style='margin-top:14px'><summary>Show the original text ({esc(p['lang'])})</summary>"
-                f"<div class='orig' lang='{esc(p['lang'])}'>{esc(p['text_orig'])}</div></details>")
+    if p.get("text_orig"):
+        # Every word printed on the poster (performers, sponsors, prices, menus) as real page text, so
+        # search engines and AI crawlers -- which can't read the image -- can find and quote it.
+        lang = p.get("lang") or "en"
+        lbl = "What the poster says" if lang == "en" else f"What the poster says (original, {esc(lang)})"
+        orig = (f"<details open style='margin-top:14px'><summary>{lbl}</summary>"
+                f"<div class='orig' lang='{esc(lang)}'>{esc(p['text_orig'])}</div></details>")
     ended_html = ("<div class='ended'><b>This has ended.</b> " + (
         "See what's coming up below.</div>")) if ended else ""
     related = posters.live(city=p.get("city"), state=p.get("state"), limit=6) if p.get("city") else []
@@ -437,7 +444,7 @@ def public_page(request: Request) -> Response:
     desc = (p.get("description") or p["title"])[:200]
     if p.get("city"):
         desc = f"{desc} — {p['city']}, {p.get('state') or ''}".strip()
-    return shell.page(p["title"], body, desc=desc, canonical=canon, image=posters.image_url(p) or "",
+    return shell.page(p["title"], body, desc=desc, canonical=canon, image=posters.share_image_url(p) or "",
                       jsonld=jsonld(p), noindex=noindex, css=_PAGE_CSS,
                       active="/events" if p["kind"] in ("event", "class") else "")
 
@@ -548,7 +555,8 @@ def account_posts(request: Request) -> Response:
         ops.append(f"<form method='post' action='/posts/{p['id']}/delete' onsubmit=\"if(!this.dataset.ok){{this.dataset.ok=1;"
                    "this.querySelector('button').textContent='Tap again to delete';return false}\">"
                    "<button class='btn btn-ghost'>Delete</button></form>")
-        img = f"<img src='/uploads/{esc(p['image_path'])}' alt=''>" if p.get("image_path") else "<img alt=''>"
+        img = (f"<img src='{esc(posters.thumb_src(p))}' alt='' loading='lazy'>" if p.get("image_path")
+               else "<img alt=''>")
         items.append(f"<div class='it'>{img}<div><b>{esc(p.get('title') or 'Untitled poster')}</b> "
                      f"<span class='st {esc(p['status'])}'>{esc(_STATUS_LBL.get(p['status'], p['status']))}</span>"
                      f"<div class='muted' style='font-size:14px'>{esc(' · '.join(x for x in sub if x))}</div></div>"
@@ -666,6 +674,10 @@ def _admin_health() -> str:
     else:
         state = ("<b style='color:var(--danger,#c0392b)'>Poster reading is OFF</b> — no image-capable AI key is set. "
                  "Add <code>LLM_FALLBACK_API_KEY</code> (free Gemini key) to .env and run <code>up -d</code>.")
+    state += ("<br><b style='color:var(--ok,#1e7f4f)'>Google sign-in is ON</b>" if settings.google_oauth_enabled else
+              "<br><b style='color:var(--danger,#c0392b)'>Google sign-in is OFF</b> — the “Continue with Google” "
+              "button is hidden until <code>GOOGLE_OAUTH_CLIENT_ID</code> and <code>GOOGLE_OAUTH_CLIENT_SECRET</code> "
+              "are in .env (see DEPLOY.md → Sign-in buttons).")
     test = ""
     if _TEST_RESULT:
         t = _TEST_RESULT
@@ -713,7 +725,7 @@ async def admin_list(request: Request) -> Response:
     rows = posters.pending_queue()
     recent = db.query("SELECT * FROM posts WHERE status IN ('live','rejected') ORDER BY updated_at DESC LIMIT 25")
     def card(p, actions=True):
-        img = (f"<a href='/uploads/{esc(p['image_path'])}' target='_blank'><img src='/uploads/{esc(p['image_path'])}' "
+        img = (f"<a href='/uploads/{esc(p['image_path'])}' target='_blank'><img src='{esc(posters.thumb_src(p))}' loading='lazy' "
                "style='width:120px;height:120px;object-fit:cover;border-radius:8px'></a>") if p.get("image_path") else ""
         why = ", ".join(posters.REASON_TEXT.get(x, x) for x in (p.get("review_reason") or "").split(",") if x)
         btns = (f"<form method='post' action='/admin/posts/{p['id']}/approve' class='inline'><button>Approve</button></form> "
@@ -817,7 +829,8 @@ def poster_tiles(rows: list[dict], *, row: bool = False) -> str:
         return ""
     out = []
     for p in rows:
-        img = (f"<img src='/uploads/{esc(p['image_path'])}' alt='' loading='lazy'>" if p.get("image_path") else "")
+        img = (f"<img src='{esc(posters.thumb_src(p))}' alt='' loading='lazy' decoding='async'>"
+               if p.get("image_path") else "")
         where = ", ".join(x for x in (p.get("city"), p.get("state")) if x) or ("Online" if p.get("online") else "")
         meta = " · ".join(x for x in (_tile_when(p), where) if x)
         out.append(f"<a class='ptile' href='{esc(posters.path_for(p))}'><span class='pt-img'>{img}</span>"

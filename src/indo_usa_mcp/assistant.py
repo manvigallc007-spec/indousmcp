@@ -1671,7 +1671,7 @@ def _posts_reply(query: str, filters: dict | None, geo: dict | None) -> dict | N
                       "description": (p.get("description") or "")[:200], "address": p.get("address"),
                       "city": p.get("city"), "state": p.get("state"), "lat": p.get("lat"), "lng": p.get("lng"),
                       "phone": p.get("phone"), "website": posters.url_for(p), "cta_label": "See the poster",
-                      "photo_url": posters.image_url(p),
+                      "photo_url": (posters._base() + posters.thumb_src(p)) if p.get("image_path") else None,
                       "features": [x for x in (posters.CATEGORIES.get(p["category"]), when) if x]})
     where = f" in {city or st}" if (city or st) else ""
     return {"reply": f"Here's what the community has posted{where}. 📮", "cards": cards, "provider": "posts"}

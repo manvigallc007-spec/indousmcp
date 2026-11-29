@@ -175,16 +175,90 @@ def normalize_image(data: bytes) -> dict[str, Any]:
         k = 1280 / max(img.width, img.height)
         small = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), photos._resample())
     small.convert("RGB").save(jpg, format="JPEG", quality=85)
+    thumb, share = _variants(img)
     return {"bytes": buf.getvalue(), "jpeg": jpg.getvalue(), "w": img.width, "h": img.height,
-            "sha256": hashlib.sha256(data).hexdigest()}
+            "thumb": thumb, "share": share, "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def _store(webp: bytes) -> str:
+# Tiles (board, events, explore, chat) are ~200-260px wide, so a 480px-wide thumbnail covers 2x
+# screens at ~20-40KB instead of the ~200-400KB full poster. WhatsApp silently drops a link preview
+# whose image is over ~300KB, so shares get their own small JPEG.
+_THUMB_W = 480
+_SHARE_SIDE = 1200
+_SHARE_MAX_BYTES = 290_000
+
+
+def _variants(img) -> tuple[bytes, bytes]:
+    from . import photos
+    t = img
+    if img.width > _THUMB_W:
+        k = _THUMB_W / img.width
+        t = img.resize((_THUMB_W, max(1, round(img.height * k))), photos._resample())
+    tb = io.BytesIO()
+    t.save(tb, format="WEBP", quality=72, method=4)
+    s = img
+    if max(img.width, img.height) > _SHARE_SIDE:
+        k = _SHARE_SIDE / max(img.width, img.height)
+        s = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), photos._resample())
+    s = s.convert("RGB")
+    share = b""
+    for q in (82, 72, 62, 52, 42):
+        sb = io.BytesIO()
+        s.save(sb, format="JPEG", quality=q, optimize=True, progressive=True)
+        share = sb.getvalue()
+        if len(share) <= _SHARE_MAX_BYTES:
+            break
+    return tb.getvalue(), share
+
+
+def variant_path(rel: str, which: str) -> str:
+    """posters/abc.webp -> posters/abc.t.webp (thumb) | posters/abc.s.jpg (share)."""
+    base = rel.rsplit(".", 1)[0]
+    return f"{base}.t.webp" if which == "thumb" else f"{base}.s.jpg"
+
+
+def _store(webp: bytes, thumb: bytes | None = None, share: bytes | None = None) -> str:
     rel = f"{_SUBDIR}/{uuid.uuid4().hex}.webp"
     dest = Path(settings.upload_dir) / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(webp)
+    if thumb:
+        (Path(settings.upload_dir) / variant_path(rel, "thumb")).write_bytes(thumb)
+    if share:
+        (Path(settings.upload_dir) / variant_path(rel, "share")).write_bytes(share)
     return rel
+
+
+def _ensure_variant(rel: str, which: str) -> str | None:
+    """The variant's relative path, creating it from the stored poster if missing (posters uploaded
+    before variants existed). None when it can't be made -- callers fall back to the full image."""
+    root = Path(settings.upload_dir)
+    v = variant_path(rel, which)
+    if (root / v).is_file():
+        return v
+    try:
+        from PIL import Image
+        with Image.open(root / rel) as im:
+            im.load()
+            thumb, share = _variants(im.convert("RGB"))
+        (root / v).write_bytes(thumb if which == "thumb" else share)
+        return v
+    except Exception:
+        return None
+
+
+def thumb_src(p: dict) -> str:
+    """Site-relative src for a poster tile: the small thumbnail, else the full image, else ''."""
+    if not p.get("image_path"):
+        return ""
+    return "/uploads/" + (_ensure_variant(p["image_path"], "thumb") or p["image_path"])
+
+
+def share_image_url(p: dict) -> str | None:
+    """Absolute URL of the <300KB JPEG used for og:image (WhatsApp / Facebook / X previews)."""
+    if not p.get("image_path"):
+        return None
+    return f"{_base()}/uploads/{_ensure_variant(p['image_path'], 'share') or p['image_path']}"
 
 
 # =============================================================================== reading (vision)
@@ -628,7 +702,7 @@ def _process(owner_email: str, data: bytes, *, channel: str = "web",
     for k, v in (hints or {}).items():            # e.g. an end date typed in the email body
         if k in _COLS and v not in (None, ""):
             fields[k] = v
-    rel = _store(img["bytes"])
+    rel = _store(img["bytes"], img.get("thumb"), img.get("share"))
     row = db.query_one(
         f"INSERT INTO posts (owner_email, channel, image_path, image_w, image_h, image_sha256, "
         f"extracted, slug, {', '.join(_COLS)}) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,"
@@ -882,8 +956,9 @@ def kb_text(p: dict) -> str:
     parts.append(f"Where: {loc}" if loc else ("Where: online" if p.get("online") else None))
     if p.get("organizer"):
         parts.append(f"Organizer: {p['organizer']}")
-    if p.get("text_orig") and p.get("lang") != "en":
-        parts.append(f"Original text ({p['lang']}): {p['text_orig']}")
+    if p.get("text_orig"):
+        lbl = "Poster text" if (p.get("lang") or "en") == "en" else f"Original text ({p['lang']})"
+        parts.append(f"{lbl}: {p['text_orig']}")
     return "\n".join(str(x) for x in parts if x)
 
 
@@ -989,10 +1064,11 @@ def delete(post_id: int, owner_email: str) -> dict[str, Any]:
     if p.get("event_id"):
         db.execute("UPDATE events SET deleted_at = now() WHERE id = %s", (p["event_id"],))
     if p.get("image_path"):
-        try:
-            (Path(settings.upload_dir) / p["image_path"]).unlink(missing_ok=True)
-        except Exception:
-            pass
+        for rel in (p["image_path"], variant_path(p["image_path"], "thumb"), variant_path(p["image_path"], "share")):
+            try:
+                (Path(settings.upload_dir) / rel).unlink(missing_ok=True)
+            except Exception:
+                pass
         db.execute("UPDATE posts SET image_path = NULL WHERE id = %s", (p["id"],))
     return {"ok": True}
 

@@ -592,7 +592,7 @@ def test_events_explore_and_chat_link_to_poster_pages(env):
     p = posters.process(OWNER, _png())["post"]
     path = posters.path_for(p)
     events = client.get("/events?state=NJ").text
-    assert path in events and f"/uploads/{p['image_path']}" in events
+    assert path in events and posters.thumb_src(p) in events and posters.thumb_src(p).endswith('.t.webp')
     from indo_usa_mcp.web import home
     home._CACHE.clear()
     explore = client.get("/explore").text
@@ -653,3 +653,25 @@ def test_admin_page_shows_health_and_test_button(env, monkeypatch):
     client.post("/admin/posts/test")
     page = client.get("/admin/posts").text
     assert "Test read FAILED" in page and "API key not valid" in page and "403" in page
+
+
+def test_poster_variants_small_thumb_and_whatsapp_safe_share_image():
+    from PIL import Image
+    import io as _io
+    import random
+    img = Image.new("RGB", (1600, 2200))
+    rnd = random.Random(1)
+    img.putdata([(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)) for _ in range(1600 * 2200)])
+    thumb, share = posters._variants(img)
+    t = Image.open(_io.BytesIO(thumb))
+    assert t.width == 480 and t.format == "WEBP"
+    assert len(share) <= posters._SHARE_MAX_BYTES                # WhatsApp drops previews over ~300KB
+    assert max(Image.open(_io.BytesIO(share)).size) <= 1200
+    assert posters.variant_path("posters/ab.webp", "thumb") == "posters/ab.t.webp"
+    assert posters.variant_path("posters/ab.webp", "share") == "posters/ab.s.jpg"
+
+
+def test_kb_text_includes_english_poster_text():
+    p = {"title": "Diwali Mela", "kind": "event", "category": "festival", "description": "A fair.",
+         "text_orig": "Live DJ - Mehendi - Entry $10", "lang": "en", "state": "NJ"}
+    assert "Entry $10" in posters.kb_text(p)
