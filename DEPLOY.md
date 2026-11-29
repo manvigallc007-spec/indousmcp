@@ -284,6 +284,17 @@ post), and **Post now** / **Skip today** buttons. To stop all posting, set
 If posts start failing with a token error (for example after you change your Facebook password),
 repeat steps 2-5.
 
+## Last-resort AI model: Claude (optional, paid)
+
+Order: Groq (main, free) -> Gemini (backup, free) -> Claude (only when both fail). Claude answers chat
+and reads posters. To turn it on:
+1. console.anthropic.com -> Settings -> Billing: add credit; set a monthly **spend limit** (e.g. $10).
+2. Settings -> API keys -> Create key. Put it in `/opt/diaspora/.env` as `ANTHROPIC_API_KEY=sk-ant-...`
+3. `docker compose -f docker-compose.prod.yml up -d --build`, then `... exec web python -m indo_usa_mcp.cli llm-check`
+   and look for `"last_resort": {"status": "ok"}`.
+
+Defaults: `ANTHROPIC_MODEL=claude-opus-5-5`, `ANTHROPIC_EFFORT=low`. Remove the key to switch it off.
+
 ## Community posters (drop a poster in, live for 7 days)
 
 People post an event, class, business promotion or community notice by dropping the poster into

@@ -512,16 +512,26 @@ def _fallback_endpoint() -> dict | None:
             "model": settings.effective_fallback_model}
 
 
+def _claude_endpoint() -> dict | None:
+    from . import llm_anthropic
+    if not llm_anthropic.enabled():
+        return None
+    return {"name": "claude", "provider": "anthropic", "base": "https://api.anthropic.com",
+            "key": settings.anthropic_api_key.strip(), "model": settings.anthropic_model}
+
+
 def _endpoints() -> list[dict]:
     """Main then backup. While the main one is in its skip window it goes last (still tried if the
     backup also fails, so a recovered main provider is picked up without waiting)."""
-    main, backup = _primary_endpoint(), _fallback_endpoint()
-    if main and backup and time.time() < _PRIMARY_SKIP_UNTIL:
-        return [backup, main]
-    return [e for e in (main, backup) if e]
+    main, backup, claude = _primary_endpoint(), _fallback_endpoint(), _claude_endpoint()
+    order = [backup, main] if (main and backup and time.time() < _PRIMARY_SKIP_UNTIL) else [main, backup]
+    return [e for e in order + [claude] if e]          # Claude (paid) is always tried last
 
 
 def _post(ep: dict, payload: dict) -> dict:
+    if ep.get("provider") == "anthropic":
+        from . import llm_anthropic
+        return llm_anthropic.chat(ep, payload)
     resp = httpx.post(f"{ep['base'].rstrip('/')}/chat/completions",
                       headers={"Authorization": f"Bearer {ep['key']}"},
                       json={**payload, "model": ep["model"]}, timeout=settings.llm_timeout_s)
@@ -532,6 +542,10 @@ def _post(ep: dict, payload: dict) -> dict:
 def _describe(exc: Exception) -> tuple[int | None, str]:
     if isinstance(exc, httpx.HTTPStatusError):
         return exc.response.status_code, (exc.response.text or "")[:300]
+    from . import llm_anthropic
+    got = llm_anthropic.describe(exc)
+    if got:
+        return got
     return None, f"{type(exc).__name__}: {exc}"[:300]
 
 
@@ -649,6 +663,15 @@ def _chat_stream(messages: list[dict]):
     last: Exception | None = None
     for ep in _endpoints():
         started = False
+        if ep.get("provider") == "anthropic":
+            try:
+                text = _post(ep, {"messages": messages})["content"]
+            except Exception as exc:
+                _note_failure(ep, exc)
+                last = exc
+                continue
+            yield text
+            return
         try:
             with httpx.stream("POST", f"{ep['base'].rstrip('/')}/chat/completions",
                               headers={"Authorization": f"Bearer {ep['key']}"},
@@ -1029,6 +1052,9 @@ def _vision_endpoints() -> list[dict]:
         out.append(main)
     if backup and settings.vision_backup_ok:
         out.append(backup)
+    claude = _claude_endpoint()
+    if claude:
+        out.append(claude)
     return out
 
 
@@ -1125,6 +1151,10 @@ def diagnose() -> dict[str, Any]:
     else:
         info["backup"] = {"status": "off", "reason": "No backup LLM. Set LLM_FALLBACK_API_KEY=<free Gemini key> "
                           "(aistudio.google.com) in .env so Dost keeps answering if the main model fails."}
+    cl = _claude_endpoint()
+    info["last_resort"] = ({"provider": "anthropic", "model": cl["model"], "api_key_set": True, **_ping(cl)}
+                           if cl else {"status": "off", "reason": "Optional. Set ANTHROPIC_API_KEY in .env to "
+                                       "use Claude when both Groq and Gemini fail (paid)."})
     return info
 
 
@@ -1139,6 +1169,9 @@ def _ping(ep: dict | None) -> dict:
         return {"status": "error", "http_status": exc.response.status_code,
                 "error": exc.response.text[:300], "reason": _explain_http(exc.response.status_code)}
     except Exception as exc:
+        code, detail = _describe(exc)
+        if code is not None:
+            return {"status": "error", "http_status": code, "error": detail, "reason": _explain_http(code)}
         return {"status": "error", "error": f"{type(exc).__name__}: {exc}",
                 "reason": (f"Could not reach the LLM at {ep['base']} — check the VPS can "
                            "egress there (DNS/firewall) and the URL is correct.")}

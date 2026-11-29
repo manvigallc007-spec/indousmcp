@@ -299,6 +299,12 @@ class Settings(BaseSettings):
     # Extra models to try for poster reading if the vision model stays busy or fails, comma-separated,
     # same provider/key as the Gemini endpoint (e.g. a "-lite" model). Blank = just retry the main one.
     llm_vision_alt_models: str = ""
+    # LAST-RESORT model: Anthropic Claude, used only when the main AND the backup model both fail
+    # (chat, streaming and poster reading). PAID: blank ANTHROPIC_API_KEY = off. The key is a secret
+    # (.env only). ANTHROPIC_EFFORT = low | medium | high (low keeps it fast and cheap).
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+    anthropic_effort: str = "low"
     # Automatic BACKUP LLM. If the main provider fails (model retired, key revoked, outage, rate
     # limit), the same request is retried here, and the admin is emailed about the main one.
     # Blank key = no backup. Default backup is Google Gemini's free tier (key: aistudio.google.com).
@@ -393,7 +399,7 @@ class Settings(BaseSettings):
 
     @property
     def flyer_uploads_enabled(self) -> bool:
-        return self.vision_main_ok or self.vision_backup_ok
+        return self.vision_main_ok or self.vision_backup_ok or bool(self.anthropic_api_key.strip())
 
     # Community posters (posters.py): drop a poster in (web /post, Dost chat, the Gmail inbox or
     # WhatsApp) -> read by Gemini vision -> published for at most POSTS_MAX_DAYS, extendable by the

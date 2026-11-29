@@ -99,6 +99,10 @@ services:
       LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
       LLM_VISION_ALT_MODELS: ${LLM_VISION_ALT_MODELS:-}
+      # Last-resort model (paid): Claude, only when Groq and Gemini both fail.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
       # Community posters (posters.py). POSTS_AUTO_PUBLISH=false holds every poster for review.
       POSTS_AUTO_PUBLISH: ${POSTS_AUTO_PUBLISH:-true}
       POSTS_MAX_DAYS: ${POSTS_MAX_DAYS:-7}
@@ -170,6 +174,10 @@ services:
       LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
       LLM_VISION_ALT_MODELS: ${LLM_VISION_ALT_MODELS:-}
+      # Last-resort model (paid): Claude, only when Groq and Gemini both fail.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
       # Community posters (posters.py). POSTS_AUTO_PUBLISH=false holds every poster for review.
       POSTS_AUTO_PUBLISH: ${POSTS_AUTO_PUBLISH:-true}
       POSTS_MAX_DAYS: ${POSTS_MAX_DAYS:-7}
@@ -231,6 +239,10 @@ services:
       LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
       LLM_VISION_ALT_MODELS: ${LLM_VISION_ALT_MODELS:-}
+      # Last-resort model (paid): Claude, only when Groq and Gemini both fail.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-low}
       # Community posters (posters.py). POSTS_AUTO_PUBLISH=false holds every poster for review.
       POSTS_AUTO_PUBLISH: ${POSTS_AUTO_PUBLISH:-true}
       POSTS_MAX_DAYS: ${POSTS_MAX_DAYS:-7}
