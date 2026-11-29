@@ -249,7 +249,7 @@ def admin_page(title: str, body: str, active: str = "", status: int = 200) -> HT
 </style></head><body>
 {skip_link()}
 <header><div><a href="/" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none">
- <img src="/logo" alt="{html.escape(settings.platform_name)}" style="height:34px;width:auto;max-width:150px;border-radius:8px">
+ <img src="/logo" alt="" style="height:34px;width:34px;border-radius:8px">
  <b style="font-size:18px;color:var(--ink)">{html.escape(settings.platform_name)}</b></a><span class="muted"> admin</span></div>
  <nav>{nav} <a href='/' target='_blank' rel='noopener'>↗ View site</a> <a href='/admin/logout'>Logout</a>
  {theme_toggle()}</nav></header>

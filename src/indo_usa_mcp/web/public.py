@@ -69,6 +69,21 @@ def brand_logo(request: Request) -> Response:
 _UPLOAD_MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
 
+def brand_logo_full(request: Request) -> Response:
+    """The full logo: the namaste hands over the "NamasteAmerica.us" wordmark (white background)."""
+    f = _STATIC_DIR / "logo-full.png"
+    if f.exists():
+        return FileResponse(f, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    return brand_logo(request)
+
+
+def apple_touch_icon(request: Request) -> Response:
+    f = _STATIC_DIR / "apple-touch-icon.png"
+    if f.exists():
+        return FileResponse(f, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    return icon(request)
+
+
 def uploaded_file(request: Request) -> Response:
     """Serve a locally-stored upload. Path-traversal safe: only a bare '<flyers|photos|posters>/<name>.<ext>'
     shape (no '..', no absolute path, no deeper subdirectory) is ever resolved to disk.
@@ -530,6 +545,9 @@ routes = [
     Route("/og.png", og_png, methods=["GET"]),
     Route("/festival-card.svg", festival_card, methods=["GET"]),
     Route("/logo", brand_logo, methods=["GET"]),
+    Route("/logo-full", brand_logo_full, methods=["GET"]),
+    Route("/icon.png", icon, methods=["GET"]),
+    Route("/apple-touch-icon.png", apple_touch_icon, methods=["GET"]),
     Route("/uploads/{path:path}", uploaded_file, methods=["GET"]),
     Route("/track", track, methods=["POST"]),
     Route("/submit", _submit_redirect, methods=["GET"]),

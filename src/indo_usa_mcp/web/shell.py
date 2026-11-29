@@ -581,7 +581,7 @@ def page(title: str, body: str, *, desc: str = "", canonical: str = "", image: s
 <meta property="og:description" content="{_esc(desc)}"><meta property="og:type" content="website">
 <meta property="og:image" content="{_esc(img)}">{dims}<meta property="og:site_name" content="{plat}">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="{_esc(img)}">
-<link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#b4530f" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
 {head_tags()}{analytics_tag()}{head}

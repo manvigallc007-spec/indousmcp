@@ -14,7 +14,7 @@ from .theme import head_tags
 # Self-contained (no DB / heavy imports) so the 500 handler itself can never fail.
 _ERR_TMPL = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
-<title>{code} · {plat}</title><link rel="icon" type="image/svg+xml" href="/icon.svg">
+<title>{code} · {plat}</title><link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="theme-color" content="#b4530f" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
 {themehead}<style>

@@ -1161,15 +1161,15 @@ def manifest(request: Request) -> Response:
         "description": settings.platform_tagline,
         "start_url": "/", "scope": "/", "display": "standalone",
         "background_color": "var(--bg)", "theme_color": "var(--brand-strong)",
-        "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml",
-                   "purpose": "any maskable"}],
+        "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                  {"src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any"}],
     }
     return Response(json.dumps(data), media_type="application/manifest+json")
 
 
 _SW_JS = """
-const C='na-shell-v9';
-const SHELL=['/','/browse','/events','/icon.svg','/theme.css','/map.css','/map.js','/manifest.webmanifest'];
+const C='na-shell-v10';
+const SHELL=['/','/browse','/events','/icon.png','/theme.css','/map.css','/map.js','/manifest.webmanifest'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{

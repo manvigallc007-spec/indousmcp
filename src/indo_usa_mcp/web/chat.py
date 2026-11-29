@@ -157,7 +157,7 @@ _CHAT_HTML = """<!doctype html><html lang="__LANG__"><head>
 <meta name="twitter:description" content="__OGDESC__">
 <meta name="twitter:image" content="__OGIMG__">
 <link rel="canonical" href="__OGURL__">
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#b4530f" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14110e" media="(prefers-color-scheme: dark)">
@@ -339,7 +339,7 @@ __SHELLCSS__
 #log{position:relative}
 .wrap{max-width:880px}
 .welcome{max-width:720px;margin:0 auto;padding:0 20px;text-align:center}
-.wl-logo{width:60px;height:60px;border-radius:16px;display:block;margin:0 auto 16px;box-shadow:0 8px 24px var(--ring)}
+.wl-logo{width:220px;height:auto;border-radius:18px;display:block;margin:0 auto 16px;background:var(--logo-bg);padding:8px 14px;box-shadow:0 8px 24px var(--ring)}
 .welcome h1{font-size:32px;font-weight:750;letter-spacing:-.02em;margin:0 0 8px}
 .welcome .heroSub{color:var(--muted);font-size:16.5px;margin:0 0 6px}
 /* empty state: greeting + composer + questions, centred on the screen */
@@ -396,7 +396,7 @@ body.empty .hint{display:none}
 @media(max-width:680px){
  body.empty #log{flex:1 1 auto;margin-top:0;display:flex;flex-direction:column;justify-content:flex-end}
  body.empty .below{order:1;margin-bottom:0;flex:0 1 auto;max-height:46vh}
- .welcome h1{font-size:25px}.welcome .heroSub{font-size:15px}.wl-logo{width:48px;height:48px;margin-bottom:10px}
+ .welcome h1{font-size:25px}.welcome .heroSub{font-size:15px}.wl-logo{width:170px;margin-bottom:10px}
  .qlist{grid-template-columns:1fr}.qbtn{font-size:14.5px;padding:10px 12px;min-height:44px}
  .qtabs{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;scrollbar-width:none}.qtab{flex:0 0 auto}
  .today{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;scrollbar-width:none}.today .chip{flex:0 0 auto}
@@ -412,7 +412,7 @@ __HEADER__
 __SKIPLINK__
 <main id="log"><div class="wrap" id="thread" aria-live="polite" aria-atomic="false">
  <section id="welcome" class="welcome">
-  <img class="wl-logo" src="/logo" alt="" width="60" height="60">
+  <img class="wl-logo" src="/logo-full" alt="Namaste America" width="220" height="129">
   <h1>Namaste! What are you looking for today?</h1>
   <p class="heroSub">Ask __ANAME__ by voice or text — restaurants, groceries, temples, events, doctors, visas and more, anywhere in the USA.</p>
  </section>
