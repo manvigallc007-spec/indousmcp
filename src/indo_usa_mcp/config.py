@@ -14,7 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 #  - groq:   free tier, ~1s, no credit card. Fast + good quality. Needs a free LLM_API_KEY.
 #  - gemini: Google AI Studio free tier, OpenAI-compatible endpoint. Needs a free LLM_API_KEY.
 # NEWER FREE MODELS (opt in without a redeploy — set LLM_MODEL in .env after confirming the exact id
-# in your provider dashboard, since ids churn): gemini -> `gemini-2.5-flash` (newer, also multimodal so
+# in your provider dashboard, since ids churn): gemini -> `gemini-3.8-flash` (newer, also multimodal so
 # flyer vision keeps working); groq -> its current flagship free model. The preset defaults below stay
 # on known-good ids so a bad/renamed id can't break the live chat; LLM_MODEL overrides instantly.
 _LLM_PRESETS: dict[str, dict] = {
@@ -25,7 +25,8 @@ _LLM_PRESETS: dict[str, dict] = {
              # replacement (free tier, tool calling). Check console.groq.com/docs/deprecations.
              "llm_model": "openai/gpt-oss-120b", "llm_use_tools": True},
     "gemini": {"llm_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-               "llm_model": "gemini-2.5-flash", "llm_use_tools": False},
+               # gemini-2.5-flash is closed to new API keys (404 "no longer available to new users").
+               "llm_model": "gemini-3.8-flash", "llm_use_tools": False},
 }
 
 

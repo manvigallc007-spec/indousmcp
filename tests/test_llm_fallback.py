@@ -29,7 +29,7 @@ def both(monkeypatch):
 def test_backup_settings_default_to_gemini_preset():
     s = Settings(llm_fallback_api_key="k", _env_file=None)
     assert s.llm_fallback_enabled and "generativelanguage.googleapis.com" in s.effective_fallback_base_url
-    assert s.effective_fallback_model == "gemini-2.5-flash"
+    assert s.effective_fallback_model == "gemini-3.8-flash"
     assert not Settings(_env_file=None).llm_fallback_enabled          # blank key = no backup
 
 
@@ -74,5 +74,5 @@ def test_diagnose_reports_the_backup(both, monkeypatch):
     monkeypatch.setattr(a, "_post", lambda ep, p: (_ for _ in ()).throw(_err(400)) if ep["name"] == "main" else {"content": "pong"})
     out = a.diagnose()
     assert out["status"] == "error" and out["http_status"] == 400           # main reported honestly
-    assert out["backup"]["status"] == "ok" and out["backup"]["model"] == "gemini-2.5-flash"
+    assert out["backup"]["status"] == "ok" and out["backup"]["model"] == "gemini-3.8-flash"
     assert "gem_test" not in str(out) and "gsk_test" not in str(out)        # never prints keys
