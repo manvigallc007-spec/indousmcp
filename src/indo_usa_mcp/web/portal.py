@@ -26,18 +26,51 @@ def _valid_email(email: str) -> bool:
     return bool(_EMAIL_RE.match((email or "").strip()))
 
 
+def _alert_email_failure(purpose: str, exc: Exception) -> None:
+    """One open admin alert while account emails are failing (shows in Admin + the daily report)."""
+    try:
+        from .. import db
+        msg = (f"Account emails are failing ({purpose} link): {type(exc).__name__}: {str(exc)[:160]} — "
+               "check the SMTP settings in .env")
+        if db.query_one("SELECT 1 AS x FROM agent_alerts WHERE kind = 'account_email' AND NOT resolved"):
+            db.execute("UPDATE agent_alerts SET message = %s WHERE kind = 'account_email' AND NOT resolved", (msg,))
+        else:
+            db.execute("INSERT INTO agent_alerts (severity, kind, message) VALUES ('critical', 'account_email', %s)",
+                       (msg,))
+    except Exception:
+        pass
+
+
+_LAST_LINK_SENT: dict[tuple[str, str], float] = {}
+_LINK_COOLDOWN_S = 300          # one verify/reset email per address per 5 minutes (no inbox flooding)
+
+
 def _send_or_show(email: str, purpose: str, subject: str, intro: str) -> str:
-    """Email a verify/reset link; in dev (no SMTP) return an inline link to show on the page."""
+    """Email a verify/reset link; in dev (no SMTP) return an inline link to show on the page.
+
+    Rate-limited per address so the signup / sign-in / reset forms can't be used to flood someone's
+    inbox; a failed send is logged and raised as an admin alert instead of vanishing silently."""
+    import logging
+    import time as _time
     ttl = 1440 if purpose == "verify" else 60
     path = "/portal/verify" if purpose == "verify" else "/portal/reset"
     link = f"{settings.public_web_url.rstrip('/')}{path}?t={make_action_token(email, purpose, ttl)}"
     if settings.email_enabled:
+        key = ((email or "").strip().lower(), purpose)
+        now = _time.time()
+        if now - _LAST_LINK_SENT.get(key, 0) < _LINK_COOLDOWN_S:
+            return ("<p class='muted'>We sent you a link a moment ago — check your inbox and spam folder. "
+                    "You can ask for another one in a few minutes.</p>")
         try:
             outreach.send_email(email, f"{settings.platform_name}: {subject}",
                                 f"{intro}\n\n{link}\n\nThis link expires soon. "
                                 "If you didn't request it, you can ignore this email.")
-        except Exception:
-            pass
+            _LAST_LINK_SENT[key] = now
+        except Exception as exc:
+            logging.getLogger(__name__).warning("%s email to a user failed: %s", purpose, type(exc).__name__)
+            _alert_email_failure(purpose, exc)
+            return ("<p class='err'>We couldn't send the email just now — please try again in a few "
+                    "minutes.</p>")
         return ""
     return f"<p class='muted'>Dev mode (no SMTP): <a href='{esc(link)}'>{esc(subject)} link</a></p>"
 
@@ -462,51 +495,26 @@ _FLYER_VERTICAL_OPTS = [(k, v["label"]) for k, v in verticals.VERTICALS.items() 
 
 
 def flyer_get(request: Request) -> HTMLResponse:
+    """Retired: posters go through /post now (read -> live in a minute, 7-day lifetime, its own page).
+    Anyone with an older flyer still awaiting their review gets a link to finish it; everyone else is
+    sent to /post."""
     email = portal_email(request)
-    if not email:
-        return RedirectResponse("/login?next=/account/business", status_code=303)
-    if not settings.flyer_uploads_enabled:
-        return _page("Upload a flyer",
-                     "<h2>Flyer upload isn't available yet</h2>"
-                     "<p class='muted'>This feature needs a vision-capable LLM configured on the "
-                     "server. Check back soon, or <a href='/portal/add'>add your business manually</a>.</p>")
-    past = flyer.list_for_uploader(email)
-    rows = "".join(
-        f"<div class='lc'><b>{esc((u.get('vertical_guess') or 'unclassified').title())}</b> "
-        f"<span class='muted'>· {esc(u['status'])} · {esc(str(u['created_at'])[:16])}</span>"
-        + (f" · <a href='/portal/flyer/{u['id']}/review'>review</a>" if u["status"] == "extracted" else "")
-        + "</div>" for u in past)
-    return _page("Upload a flyer",
-                 "<h2>Upload a flyer</h2>"
-                 "<p class='muted'>Upload an event poster or business promo — we'll read it and "
-                 "pre-fill a listing for you to check before it's submitted for review.</p>"
-                 "<form method='post' action='/portal/flyer' enctype='multipart/form-data'>"
-                 "<label>Flyer image (JPG, PNG or WEBP)</label>"
-                 "<input type='file' name='image' accept='image/jpeg,image/png,image/webp' required>"
-                 "<button type='submit'>Read my flyer →</button></form>"
-                 + (f"<h3 style='margin-top:24px'>Your uploads</h3>{rows}" if rows else ""))
+    pending = [u for u in flyer.list_for_uploader(email) if u["status"] == "extracted"] if email else []
+    if not pending:
+        return RedirectResponse("/post", status_code=301)
+    rows = "".join(f"<div class='lc'><b>{esc((u.get('vertical_guess') or 'flyer').title())}</b> "
+                   f"<span class='muted'>· {esc(str(u['created_at'])[:16])}</span> · "
+                   f"<a href='/portal/flyer/{u['id']}/review'>finish reviewing</a></div>" for u in pending)
+    return _page("Your earlier flyers",
+                 "<h2>Your earlier flyers</h2><p class='muted'>These were uploaded with our old flyer tool and "
+                 "still need your check. New posters go through <a href='/post'>Post a poster</a> — "
+                 "they're read and live in about a minute.</p>" + rows +
+                 "<p><a class='btn btn-primary' href='/post'>Post a poster</a></p>")
 
 
 async def flyer_post(request: Request) -> HTMLResponse:
-    email = portal_email(request)
-    if not email:
-        return RedirectResponse("/login?next=/account/business", status_code=303)
-    if not settings.flyer_uploads_enabled:
-        return _page("Unavailable", "<h2>Flyer upload isn't available yet</h2>", status=503)
-    form = await request.form()
-    upload = form.get("image")
-    if upload is None or not getattr(upload, "filename", None):
-        return _page("Upload a flyer", "<h2 class='err'>Please choose an image</h2>"
-                     "<p><a href='/portal/flyer'>‹ back</a></p>", status=400)
-    data = await upload.read()
-    res = flyer.create_upload(email, data, upload.content_type or "")
-    if not res.get("ok"):
-        msg = {"unsupported_image_type": "Please upload a JPG, PNG, or WEBP image.",
-               "image_too_large": f"Image is too large (max {settings.max_upload_mb}MB)."}.get(
-            res.get("error"), "Couldn't process that image.")
-        return _page("Upload a flyer", f"<h2 class='err'>{esc(msg)}</h2>"
-                     "<p><a href='/portal/flyer'>‹ try again</a></p>", status=400)
-    return RedirectResponse(f"/portal/flyer/{res['id']}/review", status_code=303)
+    """Retired upload endpoint -> the poster page."""
+    return RedirectResponse("/post", status_code=303)
 
 
 def _flyer_field(label: str, name: str, value: str, ph: str = "", input_type: str = "text") -> str:

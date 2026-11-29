@@ -119,26 +119,18 @@ def test_submit_flyer_event_rejects_duplicate(monkeypatch):
 
 
 # --------------------------------------------------------------- portal routes
-def test_portal_flyer_requires_login():
+def test_portal_flyer_is_retired_to_post(monkeypatch):
+    # The old flyer uploader was replaced by /post (read -> live in a minute). Signed out, or with no
+    # earlier flyer awaiting review, the page sends people to /post; uploads there go to /post too.
     r = _client.get("/portal/flyer", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/login")
-
-
-def test_portal_flyer_shows_unavailable_when_disabled(monkeypatch):
+    assert r.status_code == 301 and r.headers["location"] == "/post"
     monkeypatch.setattr(portal, "portal_email", lambda req: "owner@example.com")
-    _disable(monkeypatch)
+    monkeypatch.setattr(portal.flyer, "list_for_uploader", lambda email: [
+        {"id": 7, "status": "extracted", "vertical_guess": "restaurants", "created_at": "2026-11-01 10:00"}])
     r = _client.get("/portal/flyer")
-    assert r.status_code == 200 and "isn't available" in r.text
-
-
-def test_portal_flyer_post_redirects_to_review(monkeypatch, tmp_path):
-    monkeypatch.setattr(portal, "portal_email", lambda req: "owner@example.com")
-    _enable_gemini(monkeypatch)
-    monkeypatch.setattr(portal.flyer, "create_upload",
-                        lambda email, data, mime: {"ok": True, "id": 999, "vertical_guess": "restaurants"})
-    r = _client.post("/portal/flyer", files={"image": ("f.jpg", b"data", "image/jpeg")},
-                     follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/portal/flyer/999/review"
+    assert r.status_code == 200 and "/portal/flyer/7/review" in r.text and "/post" in r.text
+    r = _client.post("/portal/flyer", files={"image": ("f.jpg", b"data", "image/jpeg")}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/post"
 
 
 def test_portal_flyer_review_shows_extracted_fields_and_is_owner_scoped(monkeypatch, tmp_path):

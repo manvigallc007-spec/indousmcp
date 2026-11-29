@@ -1026,12 +1026,33 @@ def _when(dt) -> str:
     return dt.strftime("%a, %b %d, %Y · %I:%M %p")
 
 
+def _events_by_city(limit: int = 40) -> str:
+    """Links to every city page with upcoming events -- the crawl path into /browse/events/<st>/<city>."""
+    try:
+        rows = db.query(
+            "SELECT city, state, count(*) AS n FROM events WHERE deleted_at IS NULL AND is_active "
+            "AND status = 'approved' AND COALESCE(end_at, start_at) >= now() AND city IS NOT NULL "
+            "AND state IS NOT NULL GROUP BY city, state ORDER BY n DESC, city LIMIT %s", (limit,))
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    links = " · ".join(f"<a href='/browse/events/{html.escape(_slug(r['state']))}/{html.escape(_slug(r['city']))}'>"
+                       f"{html.escape(r['city'])}, {html.escape(r['state'])}</a> <span class='muted'>({r['n']})</span>"
+                       for r in rows)
+    return f"<h2 style='margin-top:28px'>Events by city</h2><p style='line-height:2'>{links}</p>"
+
+
 def events_page(request: Request) -> HTMLResponse:
     """Public upcoming-events / festival calendar (chronological), with schema.org Event JSON-LD."""
     from ..events import queries as eq
     state = request.query_params.get("state") or None
     city = request.query_params.get("city") or None
     category = request.query_params.get("category") or None
+    # A city+state view has a real, indexable home: /browse/events/<st>/<city>. Send it there (301)
+    # so the same list never lives at two addresses.
+    if city and state and len(state.strip()) == 2 and not category:
+        return RedirectResponse(f"/browse/events/{_slug(state)}/{_slug(city)}", status_code=301)
     res = eq.get_indian_events(city=city, state=state, category=category, limit=80)
     rows = res.get("results", [])
     where = ", ".join(x for x in (city, (state.upper() if state else None)) if x) or "the USA"
@@ -1094,7 +1115,7 @@ def events_page(request: Request) -> HTMLResponse:
             f"<a href='/chat'>Ask {html.escape(settings.assistant_name)}</a> what's on near you.</p>"
             "<p><a class='btn btn-primary' href='/post'>📮 Post your event poster — free</a> "
             "<a class='btn btn-ghost' href='/board'>Community board</a></p>"
-            f"{cards}")
+            f"{cards}{_events_by_city()}")
     return _page(f"{h1} · {settings.platform_name}",
                  f"Upcoming Indian-American festivals & events in {where} — dates, venues, details.",
                  body, jsonld=jsonld, canonical=canon)
