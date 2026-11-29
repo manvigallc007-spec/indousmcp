@@ -962,15 +962,17 @@ def employers_page(request: Request) -> HTMLResponse:
             titles = ", ".join((r.get("top_titles") or [])[:3])
             locs = ", ".join((r.get("top_states") or [])[:5])
             items += (f"<div class='lc'><h3>{html.escape(r.get('display_name') or r['employer'])}</h3>"
-                      f"<div class='meta'>{r['certified']:,} certified H-1B applications"
-                      + (f" · {html.escape(wage)}" if wage else "") + "</div>"
+                      f"<div class='meta'>{html.escape(h1b.summary(r))}</div>"
+                      + (f"<div class='meta'>📈 {html.escape(h1b.trend(r))}</div>" if h1b.trend(r) else "")
                       + (f"<div class='meta'>Roles: {html.escape(titles)}</div>" if titles else "")
                       + (f"<div class='meta'>📍 {html.escape(locs)}</div>" if locs else "") + "</div>")
         body = (f"<div class='bhero'><h1>H-1B visa sponsors</h1><p>US employers that sponsor H-1B "
-                f"visas (the visa most Indians from India use to work here), ranked by certified "
-                f"applications. {len(rows)} shown.</p></div>{form}{items}"
-                "<p class='muted' style='margin-top:18px;font-size:12px'>Aggregated public figures "
-                "from U.S. Department of Labor LCA disclosure data.</p>")
+                f"visas (the visa most Indians from India use to work here), ranked by approved "
+                f"petitions. {len(rows)} shown.</p></div>{form}{items}"
+                "<p class='muted' style='margin-top:18px;font-size:12px'>Aggregated public figures from the "
+                "USCIS H-1B Employer Data Hub (approved petitions; locations are the employer's petition "
+                "address) and, where loaded, U.S. Department of Labor LCA disclosure data (certified "
+                "applications, wages, roles).</p>")
     else:
         empty = ("No sponsors loaded yet — run the H-1B import." if not (q or state)
                  else "No sponsors match that search.")

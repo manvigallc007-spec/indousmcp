@@ -11,8 +11,30 @@ from typing import Any
 from . import db
 
 
+def summary(r: dict) -> str:
+    """One line for a sponsor: USCIS approvals and/or DOL certified applications + wage."""
+    bits = []
+    if r.get("approvals"):
+        new = f" ({r['new_approvals']:,} new)" if r.get("new_approvals") else ""
+        bits.append(f"{r['approvals']:,} H-1B petitions approved{new} in FY{r.get('uscis_year') or ''}".rstrip())
+    if r.get("certified"):
+        bits.append(f"{r['certified']:,} certified H-1B applications")
+    if r.get("median_wage"):
+        bits.append(f"~${r['median_wage']:,}/yr median wage")
+    return " · ".join(bits)
+
+
+def trend(r: dict) -> str:
+    """'2019: 1,234 → 2023: 2,345' from approvals_by_year (empty when under 2 years)."""
+    t = r.get("approvals_by_year") or {}
+    if len(t) < 2:
+        return ""
+    ys = sorted(t)
+    return " → ".join(f"{y}: {int(t[y]):,}" for y in ys)
+
+
 def search_sponsors(q: str | None = None, state: str | None = None, limit: int = 40) -> list[dict]:
-    where, params = ["certified > 0", "is_active", "deleted_at IS NULL"], []
+    where, params = ["(certified > 0 OR coalesce(approvals, 0) > 0)", "is_active", "deleted_at IS NULL"], []
     if q:
         where.append("employer ILIKE %s")
         params.append(f"%{q.strip().upper()}%")
@@ -22,8 +44,9 @@ def search_sponsors(q: str | None = None, state: str | None = None, limit: int =
     try:
         return db.query(
             f"SELECT employer, display_name, certified, median_wage, top_titles, top_states, "
-            f"top_cities, fiscal_year FROM h1b_sponsors WHERE {' AND '.join(where)} "
-            f"ORDER BY certified DESC LIMIT %s", params + [limit])
+            f"top_cities, fiscal_year, approvals, new_approvals, denials, approvals_by_year, uscis_year "
+            f"FROM h1b_sponsors WHERE {' AND '.join(where)} "
+            f"ORDER BY coalesce(approvals, 0) DESC, certified DESC LIMIT %s", params + [limit])
     except Exception:
         return []
 
@@ -83,8 +106,9 @@ def _admin_filters(q: str | None, flt: str | None) -> tuple[list[str], list]:
 def list_admin(q: str | None = None, flt: str | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
     where, params = _admin_filters(q, flt)
     return db.query(
-        f"SELECT id, employer, display_name, certified, median_wage, is_active, fiscal_year "
-        f"FROM h1b_sponsors WHERE {' AND '.join(where)} ORDER BY certified DESC LIMIT %s OFFSET %s",
+        f"SELECT id, employer, display_name, certified, median_wage, is_active, fiscal_year, approvals "
+        f"FROM h1b_sponsors WHERE {' AND '.join(where)} ORDER BY coalesce(approvals, 0) DESC, certified DESC "
+        f"LIMIT %s OFFSET %s",
         params + [limit, offset])
 
 

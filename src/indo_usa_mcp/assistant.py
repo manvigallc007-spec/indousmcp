@@ -1848,11 +1848,12 @@ def _h1b_reply(query: str, filters: dict | None) -> dict:
         roles = ", ".join((r.get("top_titles") or [])[:3])
         cards.append({"vertical": "employers", "id": None,
                       "name": r.get("display_name") or r["employer"],
-                      "description": f"{r['certified']:,} certified H-1B applications{wage}."
+                      "description": h1b.summary(r) + "."
+                      + (f" Trend: {h1b.trend(r)}." if h1b.trend(r) else "")
                       + (f" Roles: {roles}." if roles else ""),
                       "features": list((r.get("top_states") or [])[:5])})
     where = f" in {st}" if st else ""
-    return {"reply": f"Top H-1B visa sponsors{where}, by certified applications. 💼",
+    return {"reply": f"Top H-1B visa sponsors{where}, by approved petitions (USCIS public data). 💼",
             "cards": cards, "provider": "h1b"}
 
 

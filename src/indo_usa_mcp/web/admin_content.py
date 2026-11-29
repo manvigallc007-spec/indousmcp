@@ -6,7 +6,7 @@ data_list/data_detail/data_action. Same interaction pattern (action buttons + ed
 from __future__ import annotations
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from .. import h1b, knowledge, movies
@@ -144,12 +144,58 @@ def employers_list(request: Request) -> HTMLResponse:
     trs = "".join(
         f"<tr><td>{x['id']}</td>"
         f"<td><a href='/admin/employers/{x['id']}'>{esc(x['display_name'] or x['employer'])}</a></td>"
-        f"<td>{x['certified']:,}</td><td>{esc(x.get('median_wage'))}</td>"
+        f"<td>{(x.get('approvals') or 0):,}</td><td>{x['certified']:,}</td><td>{esc(x.get('median_wage'))}</td>"
         f"<td>{_status_badge(x['is_active'])}</td></tr>" for x in rows)
-    body = (f"{_filter_bar('/admin/employers', q)}"
-            f"<table><tr><th>ID</th><th>Employer</th><th>Certified</th><th>Median wage</th>"
-            f"<th></th></tr>{trs}</table>{_pagination(total, page, _PER_PAGE)}")
+    body = (_uscis_box() + f"{_filter_bar('/admin/employers', q)}"
+            f"<table><tr><th>ID</th><th>Employer</th><th>Approved (USCIS)</th><th>Certified (DOL)</th>"
+            f"<th>Median wage</th><th></th></tr>{trs}</table>{_pagination(total, page, _PER_PAGE)}")
     return admin_page("Employers", body, active="Employers")
+
+
+_USCIS_RESULT: dict = {}
+
+
+def _uscis_box() -> str:
+    from .. import uscis_h1b
+    res = ""
+    if _USCIS_RESULT:
+        r = _USCIS_RESULT
+        res = (f"<p class='{'muted' if r.get('ok') else 'err'}'>Last load: "
+               + (f"✓ {r.get('sponsors_saved', 0):,} sponsors from FY{', FY'.join(str(y) for y in r.get('years', []))}"
+                  if r.get("ok") else esc(r.get("error") or "failed")) + "</p>")
+    links = " · ".join(f"<a href='{uscis_h1b.URL.format(year=y)}' target='_blank' rel='noopener'>FY{y}</a>"
+                       for y in uscis_h1b.DEFAULT_YEARS)
+    return ("<div class='lc' style='padding:12px 14px;border:1px solid var(--line);border-radius:10px;margin-bottom:16px'>"
+            "<b>Load H-1B sponsors (USCIS Employer Data Hub, free)</b>"
+            "<p class='muted' style='margin:6px 0'>1) Download the yearly CSVs in your browser: " + links + ". "
+            "2) Upload them here (you can pick several at once). Each is about 2 MB.</p>"
+            "<form method='post' action='/admin/employers/uscis' enctype='multipart/form-data' class='inline'>"
+            "<input type='file' name='files' accept='.csv,text/csv' multiple required> "
+            "<button>Upload &amp; load</button></form> "
+            "<form method='post' action='/admin/employers/uscis' class='inline'><input type='hidden' name='auto' value='1'>"
+            "<button class='ghost'>Try automatic download</button></form>" + res + "</div>")
+
+
+async def employers_uscis(request: Request) -> Response:
+    if (r := require_admin(request)):
+        return r
+    from starlette.concurrency import run_in_threadpool
+    from .. import uscis_h1b
+    form = await request.form()
+    if form.get("auto"):
+        res = await run_in_threadpool(uscis_h1b.import_years)
+        if not res.get("ok"):
+            res["error"] = ("USCIS refused the automatic download (its bot protection) — download the "
+                            "CSVs in your browser and upload them instead.")
+    else:
+        texts = []
+        for f in form.getlist("files"):
+            if hasattr(f, "read"):
+                texts.append((await f.read(30 * 1024 * 1024)).decode("utf-8-sig", errors="replace"))
+        res = await run_in_threadpool(uscis_h1b.import_texts, texts)
+    _USCIS_RESULT.clear()
+    _USCIS_RESULT.update(res)
+    return RedirectResponse("/admin/employers", status_code=303)
 
 
 def employers_detail(request: Request) -> HTMLResponse:
@@ -379,6 +425,7 @@ routes = [
     Route("/admin/movies/{id:int}", movies_edit, methods=["POST"]),
     Route("/admin/movies/{id:int}/action", movies_action, methods=["POST"]),
     Route("/admin/employers", employers_list, methods=["GET"]),
+    Route("/admin/employers/uscis", employers_uscis, methods=["POST"]),
     Route("/admin/employers/{id:int}", employers_detail, methods=["GET"]),
     Route("/admin/employers/{id:int}", employers_edit, methods=["POST"]),
     Route("/admin/employers/{id:int}/action", employers_action, methods=["POST"]),

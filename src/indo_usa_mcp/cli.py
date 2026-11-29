@@ -329,6 +329,16 @@ def cmd_h1b_import(args: argparse.Namespace) -> None:
     _print(labor.import_disclosure(source=args.source, fiscal_year=args.year, max_rows=args.limit))
 
 
+def cmd_h1b_uscis(args: argparse.Namespace) -> None:
+    """Load H-1B approvals per employer from the free USCIS H-1B Employer Data Hub CSVs."""
+    from . import uscis_h1b
+    if args.dir:
+        _print(uscis_h1b.import_dir(args.dir))
+        return
+    years = [int(y) for y in args.years.split(",")] if args.years else list(uscis_h1b.DEFAULT_YEARS)
+    _print(uscis_h1b.import_years(years))
+
+
 def cmd_irs_import(args: argparse.Namespace) -> None:
     from .pipeline.scrapers import irs
     _print(irs.import_eo(limit=args.limit))
@@ -850,6 +860,10 @@ def build_parser() -> argparse.ArgumentParser:
     h1.add_argument("--year", default=None, help="Fiscal year label, e.g. 2024")
     h1.add_argument("--limit", type=int, default=None, help="Max rows to read (for a quick sample)")
     h1.set_defaults(func=cmd_h1b_import)
+    hu = sub.add_parser("h1b-uscis", help="Load H-1B approvals per employer from the free USCIS Data Hub CSVs")
+    hu.add_argument("--years", default=None, help="Comma list, e.g. 2021,2022,2023 (default 2019-2023)")
+    hu.add_argument("--dir", default=None, help="Load CSVs you downloaded yourself from this folder instead")
+    hu.set_defaults(func=cmd_h1b_uscis)
 
     ir = sub.add_parser("irs-import",
                         help="Add Indian temples & community orgs from the free IRS nonprofit master file")

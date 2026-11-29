@@ -750,12 +750,20 @@ class H1BAgent(Agent):
     name = "h1b"
     description = ("Aggregates the free DOL H-1B disclosure data (top sponsoring employers, typical "
                   "wages by occupation, top states) into Dost's knowledge base — the diaspora's "
-                  "professional/income story. DORMANT until DOL_H1B_DISCLOSURE_URL is set.")
+                  "professional/income story. Loads USCIS approvals automatically; DOL wages "
+                  "when DOL_H1B_DISCLOSURE_URL is set.")
     default_interval_s = 7776000  # quarterly — DOL publishes new disclosure files each quarter
 
     def run(self, **params: Any) -> dict[str, Any]:
-        from .. import labor
-        return labor.import_disclosure(**params)
+        # USCIS Employer Data Hub CSVs load with no setup (DOL's site refuses automated downloads);
+        # the DOL file adds wages/roles when DOL_H1B_DISCLOSURE_URL points at a reachable copy.
+        from .. import labor, uscis_h1b
+        out: dict[str, Any] = {"uscis": uscis_h1b.import_years()}
+        try:
+            out["dol"] = labor.import_disclosure(**params)
+        except Exception as exc:
+            out["dol"] = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+        return out
 
 
 class ReviewModerationAgent(Agent):

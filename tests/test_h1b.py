@@ -47,7 +47,7 @@ def test_to_sponsors_and_search_roundtrip():
         top = h1b.search_sponsors(q="ZZTEST INFOSYS")
         assert top and top[0]["certified"] == 500 and top[0]["median_wage"] == 110000
         assert "TX" in top[0]["top_states"] and "Software Developer" in top[0]["top_titles"]
-        by_state = h1b.search_sponsors(state="TX")
+        by_state = h1b.search_sponsors(q="ZZTEST", state="TX")
         assert any(r["employer"] == "ZZTEST INFOSYS" for r in by_state)
         assert all(r["employer"] != "ZZTEST TCS" for r in by_state)   # TCS worksite is NY, not TX
     finally:
