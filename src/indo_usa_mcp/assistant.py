@@ -528,13 +528,13 @@ def _endpoints() -> list[dict]:
     return [e for e in order + [claude] if e]          # Claude (paid) is always tried last
 
 
-def _post(ep: dict, payload: dict) -> dict:
+def _post(ep: dict, payload: dict, timeout: float | None = None) -> dict:
     if ep.get("provider") == "anthropic":
         from . import llm_anthropic
-        return llm_anthropic.chat(ep, payload)
+        return llm_anthropic.chat(ep, payload, timeout=timeout)
     resp = httpx.post(f"{ep['base'].rstrip('/')}/chat/completions",
                       headers={"Authorization": f"Bearer {ep['key']}"},
-                      json={**payload, "model": ep["model"]}, timeout=settings.llm_timeout_s)
+                      json={**payload, "model": ep["model"]}, timeout=timeout or settings.llm_timeout_s)
     resp.raise_for_status()
     return resp.json()["choices"][0]["message"]
 
@@ -1078,14 +1078,25 @@ def complete_vision(system: str, user_text: str, image_bytes: bytes, mime_type: 
                {"type": "image_url", "image_url": {"url": data_uri}}]
     base = {"messages": [{"role": "system", "content": system},
                          {"role": "user", "content": content}], "temperature": 0.1}
-    variants = [{**base, "response_format": {"type": "json_object"}}, base] if json_mode else [base]
+    # Fast first try: JSON mode + little "thinking" (reading a poster needs no deep reasoning). An
+    # endpoint that rejects either option (400) gets the plain request instead.
+    fast = {**base, "reasoning_effort": "low"}
+    if json_mode:
+        fast["response_format"] = {"type": "json_object"}
+    variants = [fast, base]
+    deadline = time.monotonic() + settings.vision_total_timeout_s
     alts = [m.strip() for m in (settings.llm_vision_alt_models or "").split(",") if m.strip()]
     targets = [ep for e in eps for ep in [e] + [{**e, "model": m} for m in alts if m != e["model"]]]
     for ep in targets:
         for payload in variants:
             for attempt, wait in enumerate(_VISION_RETRY_WAITS + [None]):
+                left = deadline - time.monotonic()
+                if left < 5:                      # out of time: give the person an answer, not a spinner
+                    VISION_LAST_ERROR.setdefault("status", 504)
+                    VISION_LAST_ERROR.setdefault("error", "timed out")
+                    return None
                 try:
-                    msg = _post(ep, payload)
+                    msg = _post(ep, payload, timeout=min(settings.vision_call_timeout_s, left))
                     text = (msg.get("content") or "").strip()
                     if text:
                         return text
@@ -1098,12 +1109,14 @@ def complete_vision(system: str, user_text: str, image_bytes: bytes, mime_type: 
                                              error=detail[:300], attempts=attempt + 1)
                     _note_failure(ep, exc)
                     busy = code in (429, 500, 502, 503, 504) or (code is None and "Timeout" in detail)
-                    if busy and wait is not None:
+                    if code is None and "Timeout" in detail:
+                        VISION_LAST_ERROR["status"] = 504
+                    if busy and wait is not None and deadline - time.monotonic() > wait + 10:
                         time.sleep(wait)          # "high demand" spikes usually clear in seconds
                         continue
                     break
-            if code == 400 and "response_format" in payload:
-                continue                          # try again without JSON mode
+            if code == 400 and payload is not base:
+                continue                          # try again without JSON mode / reasoning_effort
             break
     return None
 

@@ -36,7 +36,7 @@ def test_backup_settings_default_to_gemini_preset():
 def test_retired_main_model_fails_over_and_alerts(both, monkeypatch):
     calls = []
 
-    def post(ep, payload):
+    def post(ep, payload, timeout=None):
         calls.append(ep["name"])
         if ep["name"] == "main":
             raise _err(400)

@@ -898,8 +898,11 @@ function posterReply(content,d){content.innerHTML='';
 function sendPoster(file){if(!file)return;hideWelcome();addUser('📎 '+(file.name||'poster'));const content=addBot();
   content.innerHTML='';content.appendChild(el('div','bubble','Reading your poster… 🔍'));scroll();
   const fd=new FormData();fd.append('poster',file);
-  fetch('/post/upload?from=chat',{method:'POST',body:fd}).then(r=>r.json()).then(d=>posterReply(content,d))
-    .catch(function(){content.innerHTML='';content.appendChild(el('div','bubble','Sorry, that upload didn’t go through — please try again.'));scroll();});}
+  const ac=new AbortController();const kill=setTimeout(()=>ac.abort(),100000);
+  const slow=setTimeout(()=>{const b=content.querySelector('.bubble');if(b)b.textContent='Still reading… busy posters can take up to a minute. ⏳';},12000);
+  fetch('/post/upload?from=chat',{method:'POST',body:fd,signal:ac.signal}).then(r=>r.json()).then(d=>{clearTimeout(kill);clearTimeout(slow);posterReply(content,d);})
+    .catch(function(e){clearTimeout(kill);clearTimeout(slow);content.innerHTML='';content.appendChild(el('div','bubble',
+      e&&e.name==='AbortError'?'That took too long — the poster reader is busy. Please try again in a minute.':'Sorry, that upload didn’t go through — please try again.'));scroll();});}
 function answerPoster(text){addUser(text);const content=addBot();content.innerHTML='';
   content.appendChild(el('div','bubble','…'));
   fetch('/post/'+posterPending+'/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:text})})

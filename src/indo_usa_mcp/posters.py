@@ -170,7 +170,11 @@ def normalize_image(data: bytes) -> dict[str, Any]:
     buf = io.BytesIO()
     img.save(buf, format="WEBP", quality=82, method=4)    # no exif passed through -> GPS gone
     jpg = io.BytesIO()
-    img.convert("RGB").save(jpg, format="JPEG", quality=88)
+    small = img
+    if max(img.width, img.height) > 1280:
+        k = 1280 / max(img.width, img.height)
+        small = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), photos._resample())
+    small.convert("RGB").save(jpg, format="JPEG", quality=85)
     return {"bytes": buf.getvalue(), "jpeg": jpg.getvalue(), "w": img.width, "h": img.height,
             "sha256": hashlib.sha256(data).hexdigest()}
 

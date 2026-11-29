@@ -93,7 +93,7 @@ def convert(messages: list[dict]) -> tuple[str, list[dict]]:
     return "\n\n".join(s for s in system if s), out
 
 
-def chat(ep: dict, payload: dict) -> dict:
+def chat(ep: dict, payload: dict, timeout: float | None = None) -> dict:
     """One Claude call for an OpenAI-shaped payload. Returns {"content": text}. Raises the SDK's
     errors (they carry .status_code) so the caller's failover/logging works unchanged."""
     from . import llm_budget
@@ -108,6 +108,8 @@ def chat(ep: dict, payload: dict) -> dict:
     if system:
         kwargs["system"] = system
     client = _client(ep["key"])
+    if timeout:
+        client = client.with_options(timeout=float(timeout))
     if ep["model"] in _FALLBACK_MODELS:
         resp = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default",
                                            **kwargs)

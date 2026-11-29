@@ -151,7 +151,7 @@ def test_vision_goes_only_to_gemini(monkeypatch):
     eps = assistant._vision_endpoints()
     assert [e["name"] for e in eps] == ["backup"] and settings.flyer_uploads_enabled is True
     calls = []
-    monkeypatch.setattr(assistant, "_post", lambda ep, payload: calls.append(ep["name"]) or {"content": "{}"})
+    monkeypatch.setattr(assistant, "_post", lambda ep, payload, timeout=None: calls.append(ep["name"]) or {"content": "{}"})
     assert assistant.complete_vision("s", "u", b"x", "image/webp") == "{}"
     assert calls == ["backup"]
 
@@ -487,7 +487,7 @@ def test_vision_retries_without_json_mode_and_reports_the_error(monkeypatch):
     monkeypatch.setattr(settings, "llm_fallback_api_key", "gem")
     seen = []
 
-    def fake_post(ep, payload):
+    def fake_post(ep, payload, timeout=None):
         seen.append("response_format" in payload)
         if "response_format" in payload:
             req = httpx.Request("POST", "https://x")
@@ -499,7 +499,7 @@ def test_vision_retries_without_json_mode_and_reports_the_error(monkeypatch):
     assert assistant.complete_vision("s", "u", b"x", "image/jpeg", json_mode=True) == '{"title": "x"}'
     assert seen == [True, False]
 
-    def always_fail(ep, payload):
+    def always_fail(ep, payload, timeout=None):
         req = httpx.Request("POST", "https://x")
         raise httpx.HTTPStatusError("bad", request=req, response=httpx.Response(403, request=req, text="API key not valid"))
 
@@ -516,7 +516,7 @@ def test_vision_retries_when_the_model_is_busy(monkeypatch):
     monkeypatch.setattr(assistant, "_VISION_RETRY_WAITS", [0, 0])
     calls = []
 
-    def busy_then_ok(ep, payload):
+    def busy_then_ok(ep, payload, timeout=None):
         calls.append(ep["model"])
         if len(calls) < 3:
             req = httpx.Request("POST", "https://x")
@@ -531,7 +531,7 @@ def test_vision_retries_when_the_model_is_busy(monkeypatch):
     calls.clear()
     monkeypatch.setattr(settings, "llm_vision_alt_models", "gemini-alt-lite")
 
-    def main_busy(ep, payload):
+    def main_busy(ep, payload, timeout=None):
         calls.append(ep["model"])
         if ep["model"] != "gemini-alt-lite":
             req = httpx.Request("POST", "https://x")
@@ -541,3 +541,30 @@ def test_vision_retries_when_the_model_is_busy(monkeypatch):
     monkeypatch.setattr(assistant, "_post", main_busy)
     assert assistant.complete_vision("s", "u", b"x", "image/jpeg") == '{"title": "alt"}'
     assert calls[-1] == "gemini-alt-lite" and calls.count(settings.effective_fallback_model) == 3
+
+
+def test_poster_reading_gives_up_within_the_time_limit(monkeypatch):
+    import time as _time
+
+    import httpx
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    monkeypatch.setattr(settings, "llm_fallback_provider", "gemini")
+    monkeypatch.setattr(settings, "llm_fallback_api_key", "gem")
+    monkeypatch.setattr(settings, "vision_total_timeout_s", 7)
+    monkeypatch.setattr(assistant, "_VISION_RETRY_WAITS", [0.5, 0.5])
+    seen = []
+
+    def slow(ep, payload, timeout=None):
+        seen.append((timeout, "reasoning_effort" in payload))
+        _time.sleep(1.5)
+        raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(assistant, "_post", slow)
+    t0 = _time.monotonic()
+    assert assistant.complete_vision("s", "u", b"x", "image/jpeg", json_mode=True) is None
+    assert _time.monotonic() - t0 < 7
+    assert assistant.VISION_LAST_ERROR["status"] == 504
+    assert seen[0][1] is True and seen[0][0] <= 7          # fast variant first, with a per-call timeout
+    monkeypatch.setattr(settings, "posts_enabled", True)
+    monkeypatch.setattr(settings, "llm_api_key", "g")
+    assert posters.extract(b"x")["error"] == "vision_error"  # "reader is busy", never "bad poster"

@@ -23,7 +23,9 @@ class _FakeMessages:
 
 def _fake_client(calls, **kw):
     msgs = _FakeMessages(calls, **kw)
-    return types.SimpleNamespace(messages=msgs, beta=types.SimpleNamespace(messages=msgs))
+    client = types.SimpleNamespace(messages=msgs, beta=types.SimpleNamespace(messages=msgs))
+    client.with_options = lambda **opts: client
+    return client
 
 
 def _setup(monkeypatch, *, groq=True, gemini=True, claude=True):
@@ -61,12 +63,12 @@ def test_claude_is_tried_last_and_only_when_both_free_models_fail(monkeypatch):
     monkeypatch.setattr(llm_anthropic, "_client", lambda key: _fake_client(calls))
     real_post = assistant._post
 
-    def flaky(ep, payload):
+    def flaky(ep, payload, timeout=None):
         tried.append(ep["name"])
         if ep["provider"] != "anthropic":
             req = httpx.Request("POST", "https://x")
             raise httpx.HTTPStatusError("down", request=req, response=httpx.Response(503, request=req))
-        return real_post(ep, payload)
+        return real_post(ep, payload, timeout)
 
     monkeypatch.setattr(assistant, "_post", flaky)
     msg = assistant._chat([{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}], use_tools=True)
@@ -91,11 +93,11 @@ def test_claude_reads_posters_when_gemini_fails(monkeypatch):
     assert [e["name"] for e in assistant._vision_endpoints()] == ["backup", "claude"]
     real_post = assistant._post
 
-    def gemini_down(ep, payload):
+    def gemini_down(ep, payload, timeout=None):
         if ep["provider"] == "gemini":
             req = httpx.Request("POST", "https://x")
             raise httpx.HTTPStatusError("busy", request=req, response=httpx.Response(503, request=req))
-        return real_post(ep, payload)
+        return real_post(ep, payload, timeout)
 
     monkeypatch.setattr(assistant, "_post", gemini_down)
     out = assistant.complete_vision("sys", "Read it", b"\xff\xd8jpeg", "image/jpeg", json_mode=True)
@@ -137,7 +139,7 @@ def test_refusal_and_errors_are_reported(monkeypatch):
 
 def test_health_check_never_prints_the_key(monkeypatch):
     _setup(monkeypatch)
-    monkeypatch.setattr(assistant, "_post", lambda ep, payload: {"content": "pong"})
+    monkeypatch.setattr(assistant, "_post", lambda ep, payload, timeout=None: {"content": "pong"})
     info = assistant.diagnose()
     assert info["last_resort"]["status"] == "ok" and info["last_resort"]["model"] == "claude-opus-5-5"
     assert "sk-ant-test" not in str(info)

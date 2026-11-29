@@ -11,6 +11,7 @@ import json
 import time
 from urllib.parse import quote
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
@@ -94,7 +95,8 @@ async def upload_api(request: Request) -> JSONResponse:
     if not data:
         return result_json({"ok": False, "error": "empty"})
     channel = "chat" if request.query_params.get("from") == "chat" else "web"
-    return result_json(posters.process(email, data, channel=channel))
+    # reading a poster takes seconds (an AI call): run it off the event loop so the site stays responsive
+    return result_json(await run_in_threadpool(posters.process, email, data, channel=channel))
 
 
 async def answer_api(request: Request) -> JSONResponse:
@@ -106,7 +108,7 @@ async def answer_api(request: Request) -> JSONResponse:
     except Exception:
         body = {}
     text = str(body.get("text") or "")[:500]
-    return result_json(posters.answer(int(request.path_params["id"]), email, text))
+    return result_json(await run_in_threadpool(posters.answer, int(request.path_params["id"]), email, text))
 
 
 async def save_api(request: Request) -> Response:
@@ -124,7 +126,7 @@ async def save_api(request: Request) -> Response:
         raw = dict(await request.form())
         raw["online"] = raw.get("online") in ("on", "1", "true")
     pid = int(request.path_params["id"])
-    res = posters.update_fields(pid, email, raw)
+    res = await run_in_threadpool(posters.update_fields, pid, email, raw)
     if is_json:
         return result_json(res)
     return RedirectResponse(f"/account/posts?saved={pid}", status_code=303)
@@ -175,11 +177,13 @@ document.addEventListener('paste',ev=>{const it=[...(ev.clipboardData||{}).items
 function bar(p){prog.hidden=false;prog.firstChild.style.width=p+'%';}
 function send(file){
   out.innerHTML='<div class="msg">Reading your poster… this takes a few seconds.</div>';bar(15);
-  let p=15;const t=setInterval(()=>{p=Math.min(90,p+7);bar(p);},700);
+  let p=15,secs=0;const t=setInterval(()=>{p=Math.min(92,p+3);bar(p);secs++;
+    if(secs===12)out.firstChild.textContent='Still reading… busy posters can take up to a minute.';},1000);
   const fd=new FormData();fd.append('poster',file);
-  fetch('/post/upload',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{clearInterval(t);bar(100);
-    setTimeout(()=>prog.hidden=true,500);show(d);}).catch(()=>{clearInterval(t);prog.hidden=true;
-    out.innerHTML='<div class="msg err">That upload didn’t go through — please try again.</div>';});
+  const ac=new AbortController();const kill=setTimeout(()=>ac.abort(),100000);
+  fetch('/post/upload',{method:'POST',body:fd,signal:ac.signal}).then(r=>r.json()).then(d=>{clearInterval(t);clearTimeout(kill);bar(100);
+    setTimeout(()=>prog.hidden=true,500);show(d);}).catch(e=>{clearInterval(t);clearTimeout(kill);prog.hidden=true;
+    out.innerHTML='<div class="msg err">'+(e&&e.name==='AbortError'?'That took too long — the poster reader is busy. Please try again in a minute.':'That upload didn’t go through — please try again.')+'</div>';});
 }
 const CATS=__CATS__,KINDS=__KINDS__,STATES=__STATES__;
 function opt(map,sel){return Object.entries(map).map(([k,v])=>`<option value="${k}"${k===sel?' selected':''}>${esc(v)}</option>`).join('');}
@@ -482,7 +486,7 @@ async def contact(request: Request) -> Response:
     to = p.get("email") or p["owner_email"]
     db.execute("INSERT INTO listing_messages (vertical, listing_id, sender_name, sender_email, body) "
                "VALUES ('posts', %s, %s, %s, %s)", (p["id"], name, sender, text))
-    posters._send(to, f"Message about “{p['title']}” from {settings.platform_name}",
+    await run_in_threadpool(posters._send, to, f"Message about “{p['title']}” from {settings.platform_name}",
                   f"{name} ({sender}) wrote about your poster {posters.url_for(p)}:\n\n{text}\n\n"
                   f"Reply directly to {sender}.")
     return RedirectResponse(posters.path_for(p) + "?sent=1", status_code=303)
@@ -596,7 +600,7 @@ async def extend_post(request: Request) -> Response:
     email = portal_email(request)
     if not email:
         return RedirectResponse("/login?next=/account/posts", status_code=303)
-    res = posters.extend(int(request.path_params["id"]), email)
+    res = await run_in_threadpool(posters.extend, int(request.path_params["id"]), email)
     return RedirectResponse("/account/posts?" + ("extended=1" if res.get("ok") else f"err={res.get('error')}"),
                             status_code=303)
 
@@ -604,14 +608,14 @@ async def extend_post(request: Request) -> Response:
 async def end_post(request: Request) -> Response:
     email = portal_email(request)
     if email:
-        posters.end_now(int(request.path_params["id"]), email)
+        await run_in_threadpool(posters.end_now, int(request.path_params["id"]), email)
     return RedirectResponse("/account/posts", status_code=303)
 
 
 async def delete_post(request: Request) -> Response:
     email = portal_email(request)
     if email:
-        posters.delete(int(request.path_params["id"]), email)
+        await run_in_threadpool(posters.delete, int(request.path_params["id"]), email)
     return RedirectResponse("/account/posts", status_code=303)
 
 
@@ -636,7 +640,7 @@ async def extend_link_post(request: Request) -> Response:
     got = posters.read_extend_token(form.get("t") or "")
     if not got:
         return RedirectResponse("/account/posts?err=not_found", status_code=303)
-    res = posters.extend(got[0], got[1])
+    res = await run_in_threadpool(posters.extend, got[0], got[1])
     if res.get("ok"):
         p = res["post"]
         e = res["expires_at"].astimezone(posters._tz(p.get("state")))
@@ -686,7 +690,7 @@ async def admin_list(request: Request) -> Response:
 async def admin_approve(request: Request) -> Response:
     if (r := require_admin(request)):
         return r
-    posters.admin_approve(int(request.path_params["id"]))
+    await run_in_threadpool(posters.admin_approve, int(request.path_params["id"]))
     return RedirectResponse("/admin/posts", status_code=303)
 
 
@@ -694,7 +698,7 @@ async def admin_reject(request: Request) -> Response:
     if (r := require_admin(request)):
         return r
     form = await request.form()
-    posters.admin_reject(int(request.path_params["id"]), (form.get("note") or "").strip())
+    await run_in_threadpool(posters.admin_reject, int(request.path_params["id"]), (form.get("note") or "").strip())
     return RedirectResponse("/admin/posts", status_code=303)
 
 

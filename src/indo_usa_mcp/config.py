@@ -299,6 +299,10 @@ class Settings(BaseSettings):
     # Extra models to try for poster reading if the vision model stays busy or fails, comma-separated,
     # same provider/key as the Gemini endpoint (e.g. a "-lite" model). Blank = just retry the main one.
     llm_vision_alt_models: str = ""
+    # Poster reading time limits: one AI call, and the whole read (all retries/models together). The
+    # person always gets an answer within vision_total_timeout_s instead of an endless spinner.
+    vision_call_timeout_s: int = 40
+    vision_total_timeout_s: int = 75
     # LAST-RESORT model: Anthropic Claude, used only when the main AND the backup model both fail
     # (chat, streaming and poster reading). PAID: blank ANTHROPIC_API_KEY = off. The key is a secret
     # (.env only). ANTHROPIC_EFFORT = low | medium | high (low keeps it fast and cheap).

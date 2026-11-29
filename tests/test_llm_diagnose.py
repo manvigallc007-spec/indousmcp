@@ -23,7 +23,7 @@ def test_diagnose_off_when_provider_search(monkeypatch):
 def test_diagnose_ok_on_successful_ping(monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "groq")
     monkeypatch.setattr(settings, "llm_api_key", "gsk_test_key")
-    monkeypatch.setattr(a, "_post", lambda ep, payload: {"content": "pong"})
+    monkeypatch.setattr(a, "_post", lambda ep, payload, timeout=None: {"content": "pong"})
     out = a.diagnose()
     assert out["status"] == "ok" and out["sample"] == "pong"
     assert out["api_key_set"] is True and out["provider"] == "groq" and out["llm_active"] is True
