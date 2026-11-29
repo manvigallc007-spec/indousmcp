@@ -1478,7 +1478,8 @@ def _today_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
                      + (f" {fest['greeting']}" if fest.get("greeting") and fest["days_until"] <= 1 else ""))
     cards = []
     for e in (feed.get("events") or [])[:4]:
-        when = e["start_at"].strftime("%a %b %d, %I:%M %p").replace(" 0", " ") if hasattr(e.get("start_at"), "strftime") else ""
+        _st = _local_time(e.get("start_at"), e.get("state"))
+        when = _st.strftime("%a %b %d, %I:%M %p").replace(" 0", " ") if hasattr(_st, "strftime") else ""
         cards.append({"vertical": "events", "id": None, "name": e.get("name"),
                       "description": "", "website": f"{settings.public_web_url.rstrip('/')}/events",
                       "cta_label": "See event", "features": [x for x in (when, e.get("venue_name"), e.get("city")) if x]})
@@ -1545,6 +1546,11 @@ def _is_event_query(query: str) -> bool:
     return bool(_EVENT_RE.search(ql)) and not _is_deal_query(ql)
 
 
+def _local_time(value, state):
+    from .posters import local
+    return local(value, state)
+
+
 def _events_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
     from .events import queries as eq
     ql = (query or "").lower()
@@ -1586,7 +1592,8 @@ def _events_reply(query: str, filters: dict | None, geo: dict | None) -> dict:
     base = settings.public_web_url.rstrip("/")
     cards = []
     for e in rows:
-        when = e["start_at"].strftime("%a %b %d, %I:%M %p").replace(" 0", " ") if hasattr(e.get("start_at"), "strftime") else ""
+        _st = _local_time(e.get("start_at"), e.get("state"))
+        when = _st.strftime("%a %b %d, %I:%M %p").replace(" 0", " ") if hasattr(_st, "strftime") else ""
         cards.append({"vertical": "events", "id": e.get("id"), "name": e.get("name"),
                       "description": (e.get("description") or "")[:200],
                       "address": e.get("address_full"), "city": e.get("city"), "state": e.get("state"),

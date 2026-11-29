@@ -1012,6 +1012,11 @@ def festivals_page(request: Request) -> HTMLResponse:
                  body, canonical=f"{_base()}/festivals", image=f"{_base()}/og.png?kind=festival")
 
 
+def _local(value, state):
+    from ..posters import local
+    return local(value, state)
+
+
 def _when(dt) -> str:
     if not hasattr(dt, "strftime"):
         return str(dt)[:16]
@@ -1042,11 +1047,26 @@ def events_page(request: Request) -> HTMLResponse:
                     body, canonical=canon)
 
     cards, graph = "", []
+    try:
+        from .. import posters as _posters
+        by_event = _posters.for_events(rows)
+    except Exception:
+        _posters, by_event = None, {}
     for r in rows:
         loc = ", ".join(x for x in (r.get("venue_name"), r.get("city"), r.get("state")) if x)
         cat = f" <span class='feat'>{html.escape(r['category'])}</span>" if r.get("category") else ""
         link = f"<a href='{html.escape(r['website'])}' rel='nofollow'>details</a>" if r.get("website") else ""
-        cards += (f"<div class='lc'><div class='meta'>{html.escape(_when(r.get('start_at')))}</div>"
+        post = by_event.get(r["id"])
+        thumb = ""
+        if post:
+            page = html.escape(_posters.path_for(post))
+            link = f"<a href='{page}'>See the poster &amp; details →</a>"
+            if post.get("image_path"):
+                thumb = (f"<a href='{page}' style='float:right;margin:0 0 8px 14px'><img src='/uploads/"
+                         f"{html.escape(post['image_path'])}' alt='' loading='lazy' style='width:96px;height:128px;"
+                         "object-fit:cover;border-radius:10px;border:1px solid var(--line)'></a>")
+            r = {**r, "website": _posters.url_for(post)}
+        cards += (f"<div class='lc' style='overflow:hidden'>{thumb}<div class='meta'>{html.escape(_when(_local(r.get('start_at'), r.get('state'))))}</div>"
                   f"<h3>{html.escape(r['name'])}{cat}</h3>"
                   + (f"<div class='meta'>📍 {html.escape(loc)}</div>" if loc else "")
                   + (f"<p>{html.escape((r.get('description') or '')[:200])}</p>" if r.get("description") else "")
@@ -1069,7 +1089,8 @@ def events_page(request: Request) -> HTMLResponse:
             f"<h1>{html.escape(h1)}</h1>"
             f"<p class='muted'>{len(rows)} upcoming · festivals, garba, concerts, pujas and more. "
             f"<a href='/chat'>Ask {html.escape(settings.assistant_name)}</a> what's on near you.</p>"
-            "<p><a class='btn btn-primary' href='/post'>📮 Post your event poster — free</a></p>"
+            "<p><a class='btn btn-primary' href='/post'>📮 Post your event poster — free</a> "
+            "<a class='btn btn-ghost' href='/board'>Community board</a></p>"
             f"{cards}")
     return _page(f"{h1} · {settings.platform_name}",
                  f"Upcoming Indian-American festivals & events in {where} — dates, venues, details.",
@@ -1124,7 +1145,7 @@ def sitemap(request: Request) -> Response:
         except Exception:
             ids = []
         urls += [f"{base}/listing/{v}/{r['id']}" for r in ids]
-    urls.append(f"{base}/post")
+    urls += [f"{base}/post", f"{base}/board"]
     # Community posters: live ones, plus ones that ended in the last 90 days (their pages stay up as
     # "ended" and are noindexed after that). <lastmod> so crawlers re-fetch edited/extended posters.
     dated: list[tuple[str, str]] = []

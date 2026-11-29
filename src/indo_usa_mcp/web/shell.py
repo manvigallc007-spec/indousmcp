@@ -130,7 +130,7 @@ TOP_CATEGORIES = ["restaurants", "groceries", "sweets", "temples", "studios", "s
                   "events", "professionals"]
 
 COMMUNITY_MENU: list[tuple[str, str, str]] = [
-    ("/post", "upload", "nav_post_poster"),
+    ("/board", "layout", "nav_board"), ("/post", "upload", "nav_post_poster"),
     ("/today", "sun", "nav_today"), ("/questions", "message", "nav_qa"),
     ("/movies", "film", "nav_movies"), ("/festivals", "sparkles", "nav_festivals"),
     ("/insights", "bar-chart", "nav_insights"), ("/employers", "briefcase", "nav_employers"),

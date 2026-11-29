@@ -170,21 +170,38 @@ def _events(city: str, state: str) -> str:
         rows = eq.get_indian_events(limit=4, city=city or None, state=state or None).get("results", [])
         if not rows and city:
             rows = eq.get_indian_events(limit=4).get("results", [])
+        from .. import posters as _posters
+        by_event = _posters.for_events(rows)
         inner = ""
         for e in rows:
-            dt = e.get("start_at")
+            dt = _posters.local(e.get("start_at"), e.get("state"))
             day = dt.strftime("%d") if hasattr(dt, "strftime") else ""
             mon = dt.strftime("%b") if hasattr(dt, "strftime") else ""
             when = dt.strftime("%a · %I:%M %p").replace(" 0", " ") if hasattr(dt, "strftime") else ""
             loc = ", ".join(x for x in (e.get("venue_name"), e.get("city")) if x)
-            eimg = images.event_image(e)
+            post = by_event.get(e["id"])
+            eimg = f"/uploads/{post['image_path']}" if post and post.get("image_path") else images.event_image(e)
+            href = _posters.path_for(post) if post else "/events"
             media = (f"<span class='e-img'><img src='{eimg}' alt='' loading='lazy'>"
                      f"<span class='e-date'><b>{day}</b><span>{mon}</span></span></span>" if eimg else
                      f"<span class='e-date'><b>{day}</b><span>{mon}</span></span>")
-            inner += (f"<a class='ecard' href='/events'>{media}"
+            inner += (f"<a class='ecard' href='{_esc(href)}'>{media}"
                       f"<span class='e-body'><b>{_esc(e.get('name') or 'Event')}</b>"
                       f"<span class='muted'>{_esc(when)}{' · ' if when and loc else ''}{_esc(loc)}</span></span></a>")
         return _section("Events this week", "calendar", "/events", "All events", f"<div class='egrid'>{inner}</div>" if inner else "")
+    except Exception:
+        return ""
+
+
+def _posters_row(city: str, state: str) -> str:
+    try:
+        from . import posts as _pw
+        rows = _pw.nearby_posters(city, state, limit=8)
+        if not rows:
+            return ""
+        return _section("New community posters", "calendar", "/board", "Community board",
+                         _pw.poster_tiles(rows, row=True),
+                         "Events, classes, promotions and notices people posted this week")
     except Exception:
         return ""
 
@@ -273,7 +290,7 @@ def _stats() -> list[tuple[str, str]]:
 # ------------------------------------------------------------------------------- page
 def _body(city: str, state: str) -> str:
     return (_hero(city, state) + _categories() + _deals(city, state) + _new_businesses(city, state)
-            + _events(city, state) + _news() + _today_and_movies() + _owner_banner())
+            + _events(city, state) + _posters_row(city, state) + _news() + _today_and_movies() + _owner_banner())
 
 
 _STRIP_CACHE: dict[tuple, tuple[float, str]] = {}
@@ -412,5 +429,8 @@ CSS = cards.CSS + """
  @media(max-width:560px){.hero{padding-top:18px}.catgrid2{grid-template-columns:repeat(2,1fr)}.dgrid,.egrid,.ngrid{grid-template-columns:1fr}
    .ncard.lead{grid-row:auto}.mvrow{grid-template-columns:repeat(3,1fr)}.obanner{padding:22px 18px}.ob-stats{grid-template-columns:1fr 1fr}}
 """
+# poster tiles ("New community posters" row) share their look with /board
+from .posts import TILE_CSS as _TILE_CSS  # noqa: E402
+CSS += _TILE_CSS
 
 routes = [Route("/explore", home, methods=["GET"])]

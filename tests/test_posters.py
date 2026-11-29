@@ -568,3 +568,48 @@ def test_poster_reading_gives_up_within_the_time_limit(monkeypatch):
     monkeypatch.setattr(settings, "posts_enabled", True)
     monkeypatch.setattr(settings, "llm_api_key", "g")
     assert posters.extract(b"x")["error"] == "vision_error"  # "reader is busy", never "bad poster"
+
+
+def test_board_lists_live_posters_with_filters(env):
+    _trust()
+    ev = posters.process(OWNER, _png())["post"]
+    env["raw"] = _raw(kind="notice", category="notice", start_date="", title="ZZTEST Room near Edison station")
+    note = posters.process(OWNER, _png(color=(5, 5, 5)))["post"]
+    page = client.get("/board").text
+    assert posters.path_for(ev) in page and posters.path_for(note) in page
+    assert "Community board" in page and "href='/post'" in page
+    only_notices = client.get("/board?kind=notice").text
+    assert posters.path_for(note) in only_notices and posters.path_for(ev) not in only_notices
+    nj = client.get("/board?state=NJ&city=Edison").text
+    assert posters.path_for(ev) in nj
+    assert posters.path_for(ev) not in client.get("/board?state=CA").text
+    posters.end_now(ev["id"], OWNER)
+    assert posters.path_for(ev) not in client.get("/board").text         # expired = off the board
+
+
+def test_events_explore_and_chat_link_to_poster_pages(env):
+    _trust()
+    p = posters.process(OWNER, _png())["post"]
+    path = posters.path_for(p)
+    events = client.get("/events?state=NJ").text
+    assert path in events and f"/uploads/{p['image_path']}" in events
+    from indo_usa_mcp.web import home
+    home._CACHE.clear()
+    explore = client.get("/explore").text
+    assert "New community posters" in explore and path in explore
+    chat = client.get("/").text
+    assert "New community posters" in chat and path in chat
+    assert "href='/board'" in client.get("/explore").text                # menu entry
+
+
+def test_event_times_show_in_local_time_everywhere(env):
+    _trust()
+    p = posters.process(OWNER, _png())["post"]          # 7:00 PM in Edison, NJ (stored as UTC)
+    assert "07:00 PM" in client.get("/events?state=NJ").text
+    from indo_usa_mcp.web import home
+    home._CACHE.clear()
+    assert "7:00 PM" in client.get("/explore").text
+    out = assistant._events_reply("garba events in Edison NJ", {}, None)
+    card = [c for c in out["cards"] if c["name"] == p["title"]][0]
+    assert any("7:00 PM" in f for f in card["features"])
+    assert card["website"].endswith(posters.path_for(p))

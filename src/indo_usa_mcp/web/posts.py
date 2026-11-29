@@ -719,7 +719,156 @@ async def admin_limits(request: Request) -> Response:
 
 
 
+# =============================================================================== tiles + board
+TILE_CSS = """
+ .ptiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:14px}
+ .ptile{display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+   overflow:hidden;color:var(--ink);text-decoration:none;transition:box-shadow .15s,transform .15s}
+ .ptile:hover{box-shadow:var(--shadow-3);transform:translateY(-2px);text-decoration:none}
+ .ptile .pt-img{aspect-ratio:3/4;background:var(--panel-2);overflow:hidden}
+ .ptile .pt-img img{width:100%;height:100%;object-fit:cover;display:block}
+ .ptile .pt-b{padding:10px 12px 12px;display:flex;flex-direction:column;gap:4px}
+ .ptile .pt-k{font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--brand-strong)}
+ .ptile b{font-size:15px;line-height:1.3}
+ .ptile .pt-m{font-size:13px;color:var(--muted)}
+ .ptiles.row{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:minmax(160px,190px);overflow-x:auto;
+   scroll-snap-type:x mandatory;padding-bottom:6px}
+ .ptiles.row .ptile{scroll-snap-align:start}
+"""
+
+_KIND_SHORT = {"event": "Event", "class": "Class", "promo": "Promotion", "notice": "Notice"}
+
+
+def _tile_when(p: dict) -> str:
+    if p.get("start_at"):
+        s = p["start_at"].astimezone(posters._tz(p.get("state")))
+        out = f"{s:%a %b} {s.day}"
+        if s.time() != dt.time(0):
+            out += " · " + s.strftime("%I:%M %p").lstrip("0")
+        return out
+    return p.get("recurrence") or ""
+
+
+def _tile_label(p: dict) -> str:
+    """'Event · Garba / Dandiya', 'Class · Dance & Cultural', or just 'Promotion' / 'Notice'."""
+    if p["kind"] in ("promo", "notice"):
+        return _KIND_SHORT[p["kind"]]
+    return f"{_KIND_SHORT.get(p['kind'], '')} · {posters.CATEGORIES.get(p['category'], '')}"
+
+
+def poster_tiles(rows: list[dict], *, row: bool = False) -> str:
+    """Poster image tiles linking to each poster's page. Needs TILE_CSS on the page."""
+    if not rows:
+        return ""
+    out = []
+    for p in rows:
+        img = (f"<img src='/uploads/{esc(p['image_path'])}' alt='' loading='lazy'>" if p.get("image_path") else "")
+        where = ", ".join(x for x in (p.get("city"), p.get("state")) if x) or ("Online" if p.get("online") else "")
+        meta = " · ".join(x for x in (_tile_when(p), where) if x)
+        out.append(f"<a class='ptile' href='{esc(posters.path_for(p))}'><span class='pt-img'>{img}</span>"
+                   f"<span class='pt-b'><span class='pt-k'>{esc(_tile_label(p))}</span><b>{esc(p['title'])}</b>"
+                   f"<span class='pt-m'>{esc(meta)}</span></span></a>")
+    return f"<div class='ptiles{' row' if row else ''}'>{''.join(out)}</div>"
+
+
+def nearby_posters(city: str = "", state: str = "", limit: int = 8) -> list[dict]:
+    """Live posters for a strip: the visitor's city first, then their state, then anywhere."""
+    try:
+        rows = posters.live(city=city or None, state=state or None, limit=limit) if city else []
+        if len(rows) < limit and state:
+            have = {r["id"] for r in rows}
+            rows += [r for r in posters.live(state=state, limit=limit) if r["id"] not in have]
+        if len(rows) < limit:
+            have = {r["id"] for r in rows}
+            rows += [r for r in posters.live(limit=limit, newest=True) if r["id"] not in have]
+        return rows[:limit]
+    except Exception:
+        return []
+
+
+_BOARD_CSS = TILE_CSS + """
+ .bh{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap;margin:6px 0 14px}
+ .bh h1{margin:0}
+ .bchips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+ .bchips a{border:1px solid var(--line-2);background:var(--panel);border-radius:99px;padding:7px 14px;font-weight:700;
+   font-size:14px;color:var(--ink-2);text-decoration:none}
+ .bchips a.on{background:var(--brand-fill);border-color:var(--brand-fill);color:var(--on-brand)}
+ .bfil{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 18px}
+ .bfil select,.bfil input{margin:0;width:auto;min-width:160px;padding:9px 12px;border-radius:10px;font-size:14px}
+ .bempty{padding:34px 18px;text-align:center;border:1px dashed var(--line-2);border-radius:14px;color:var(--muted)}
+ .bmore{text-align:center;margin:22px 0 0}
+"""
+_BOARD_PAGE = 24
+
+
+def board(request: Request) -> Response:
+    """All live community posters: events, classes, business promotions and notices."""
+    from urllib.parse import urlencode
+    q = request.query_params
+    kind = q.get("kind") if q.get("kind") in posters.KINDS else ""
+    cat = q.get("category") if q.get("category") in posters.CATEGORIES else ""
+    city = (q.get("city") or "").strip()[:60]
+    state = (q.get("state") or "").strip().upper()[:2]
+    try:
+        page = max(1, int(q.get("page") or 1))
+    except ValueError:
+        page = 1
+    newest = kind in ("promo", "notice")
+    rows = posters.live(city=city or None, state=state or None, kind=kind or None, category=cat or None,
+                        limit=_BOARD_PAGE, offset=(page - 1) * _BOARD_PAGE, newest=newest)
+    total = posters.count_live(city=city or None, state=state or None, kind=kind or None, category=cat or None)
+
+    def link(**over) -> str:
+        cur = {"kind": kind, "category": cat, "city": city, "state": state}
+        cur.update(over)
+        qs = urlencode({k: v for k, v in cur.items() if v})
+        return "/board" + (f"?{qs}" if qs else "")
+
+    chips = "".join(
+        f"<a href='{esc(link(kind=k, category=''))}' class='{'on' if kind == k else ''}'>{esc(lbl)}</a>"
+        for k, lbl in (("", "All"), ("event", "Events"), ("class", "Classes"), ("promo", "Promotions"),
+                       ("notice", "Notices")))
+    v = shell.viewer()
+    near = ""
+    if v.get("city") and not city:
+        near = (f"<a href='{esc(link(city=v['city'], state=v.get('state') or ''))}'>📍 Near {esc(v['city'])}</a>")
+    cat_opts = "<option value=''>All categories</option>" + "".join(
+        f"<option value='{k}'{' selected' if k == cat else ''}>{esc(lbl)}</option>" for k, lbl in posters.CATEGORIES.items())
+    filters = (f"<form class='bfil' method='get' action='/board'>"
+               + (f"<input type='hidden' name='kind' value='{esc(kind)}'>" if kind else "")
+               + f"<select name='category' onchange='this.form.submit()'>{cat_opts}</select>"
+               f"<input name='city' placeholder='City' value='{esc(city)}'>{state_select('state', state)}"
+               "<button type='submit' class='btn btn-ghost'>Filter</button>"
+               + (f"<a href='/board'>Clear</a>" if (city or state or cat) else "") + "</form>")
+    where = ", ".join(x for x in (city, state) if x)
+    title = "Community board" + (f" · {where}" if where else "")
+    head = (f"<div class='bh'><div><h1>{esc(title)}</h1><p class='muted' style='margin:4px 0 0'>Posters from the "
+            f"community: events, classes, business promotions and notices. Each stays up "
+            f"{settings.posts_max_days} days.</p></div>"
+            "<a class='btn btn-primary' href='/post'>📮 Post a poster — free</a></div>")
+    if rows:
+        grid = poster_tiles(rows)
+        more = (f"<p class='bmore'><a class='btn btn-ghost' href='{esc(link())}{'&' if '?' in link() else '?'}page={page + 1}'>"
+                "More posters →</a></p>" if page * _BOARD_PAGE < total else "")
+    else:
+        grid = ("<div class='bempty'><p><b>No posters here yet.</b></p><p>Have an event, class, sale or notice? "
+                "Drop the poster in and it's up in a minute.</p><p><a class='btn btn-primary' href='/post'>Post a poster</a></p></div>")
+        more = ""
+    body = head + f"<div class='bchips'>{chips}{near}</div>" + filters + grid + more
+    base = settings.public_web_url.rstrip("/")
+    jsonld = json.dumps({"@context": "https://schema.org", "@type": "CollectionPage", "name": "Community board",
+                         "url": base + "/board",
+                         "mainEntity": {"@type": "ItemList", "itemListElement": [
+                             {"@type": "ListItem", "position": i + 1, "url": posters.url_for(p), "name": p["title"]}
+                             for i, p in enumerate(rows)]}}, ensure_ascii=False, default=str).replace("<", "\\u003c")
+    filtered = bool(kind or cat or city or state or page > 1)
+    return shell.page(title, body, desc="Indian community events, classes, business promotions and notices "
+                      "posted this week across the USA.", canonical="/board", jsonld=jsonld, css=_BOARD_CSS,
+                      noindex=filtered and not rows, active="/board")
+
+
 routes = [
+    Route("/board", board, methods=["GET"]),
     Route("/post", post_page, methods=["GET"]),
     Route("/post/upload", upload_api, methods=["POST"]),
     Route("/post/{id:int}/answer", answer_api, methods=["POST"]),

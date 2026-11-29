@@ -407,6 +407,12 @@ body.empty .hint{display:none}
 body.dropping::after{content:'Drop your poster to post it';position:fixed;inset:12px;border:3px dashed var(--brand);
   border-radius:20px;background:var(--brand-tint);opacity:.94;display:flex;align-items:center;justify-content:center;
   font-size:22px;font-weight:800;color:var(--brand-strong);z-index:99;pointer-events:none}
+__TILECSS__
+.cposters{margin:6px 0 14px}
+.cposters .cp-h{font-weight:800;font-size:14px;margin:0 0 8px;color:var(--ink-2)}
+.cposters .cp-h a{font-weight:700;margin-left:6px}
+.cposters .ptiles.row{grid-auto-columns:minmax(130px,150px)}
+.cposters .ptile .pt-b{padding:8px 10px 10px}.cposters .ptile b{font-size:13.5px}
 </style></head><body class="empty">
 __HEADER__
 __SKIPLINK__
@@ -446,6 +452,7 @@ __SKIPLINK__
 <section id="below" class="below" aria-label="Questions you can ask">
  <div class="below-in">
   __TODAY__
+  __POSTERS__
   <div class="qtabs" role="tablist">__QTABS__</div>
   __QLISTS__
   <p class="belowlinks"><a href="/explore">Prefer to browse? Explore categories, deals &amp; events →</a>
@@ -964,6 +971,12 @@ def chat_page(request: Request) -> HTMLResponse:
     except Exception:
         pass
     festival_html = (f"<div class='today'>{''.join(_pills)}</div>" if _pills else "")
+    from . import posts as _pw
+    _v = shell.viewer()
+    _prow = _pw.nearby_posters(_v.get('city') or '', _v.get('state') or '', limit=8)
+    posters_html = ("<div class='cposters'><div class='cp-h'>📮 New community posters"
+                    "<a href='/board'>See all →</a></div>" + _pw.poster_tiles(_prow, row=True) + "</div>"
+                    if _prow else "")
     from .. import posters as _posters
     flyerbtn_html = (
         '<button class="tbtn" id="flyerbtn" type="button" onclick="document.getElementById(\'flyerfile\').click()" '
@@ -993,7 +1006,7 @@ def chat_page(request: Request) -> HTMLResponse:
         "__ATAG__": html.escape(settings.assistant_tagline),
         "__PTAG__": html.escape(settings.platform_tagline),
         "__AMEAN__": html.escape(settings.assistant_meaning),
-        "__QTABS__": qtabs, "__QLISTS__": qlists, "__TODAY__": festival_html, "__FLYERBTN__": flyerbtn_html,
+        "__QTABS__": qtabs, "__QLISTS__": qlists, "__TODAY__": festival_html, "__POSTERS__": posters_html, "__TILECSS__": _pw.TILE_CSS, "__FLYERBTN__": flyerbtn_html,
         "__OGURL__": html.escape(og_url),
         "__OGIMG__": html.escape(og_img), "__OGDESC__": html.escape(og_desc),
         "__JSONLD__": jsonld,

@@ -315,6 +315,13 @@ def _tz(state: str | None) -> ZoneInfo:
     return ZoneInfo(_TZ_BY_STATE.get((state or "").upper(), "America/New_York"))
 
 
+def local(value: Any, state: str | None) -> Any:
+    """A stored (UTC) timestamp shown in the US time zone of `state`; naive or non-dates pass through."""
+    if isinstance(value, dt.datetime) and value.tzinfo is not None:
+        return value.astimezone(_tz(state))
+    return value
+
+
 def _when(date_v: Any, time_v: Any, state: str | None) -> dt.datetime | None:
     d = date_v if isinstance(date_v, dt.date) else _parse_date(date_v)
     if d is None:
@@ -1110,7 +1117,7 @@ def find(path_id: int) -> dict | None:
 
 
 def live(*, city: str | None = None, state: str | None = None, kind: str | None = None,
-         category: str | None = None, limit: int = 20) -> list[dict]:
+         category: str | None = None, limit: int = 20, offset: int = 0, newest: bool = False) -> list[dict]:
     where, params = ["status = 'live'", "expires_at > now()"], []
     if city:
         where.append("lower(city) = lower(%s)")
@@ -1124,9 +1131,32 @@ def live(*, city: str | None = None, state: str | None = None, kind: str | None 
     if category in CATEGORIES:
         where.append("category = %s")
         params.append(category)
-    params.append(max(1, min(int(limit), 100)))
-    return db.query(f"SELECT * FROM posts WHERE {' AND '.join(where)} "
-                    f"ORDER BY coalesce(start_at, went_live_at) LIMIT %s", params)
+    params += [max(1, min(int(limit), 100)), max(0, int(offset))]
+    order = "went_live_at DESC" if newest else "coalesce(start_at, went_live_at), id"
+    return db.query(f"SELECT * FROM posts WHERE {' AND '.join(where)} ORDER BY {order} LIMIT %s OFFSET %s",
+                    params)
+
+
+def count_live(*, city: str | None = None, state: str | None = None, kind: str | None = None,
+               category: str | None = None) -> int:
+    where, params = ["status = 'live'", "expires_at > now()"], []
+    for col, val, ok in (("lower(city) = lower(%s)", city, bool(city)), ("upper(state) = upper(%s)", state, bool(state)),
+                         ("kind = %s", kind, kind in KINDS), ("category = %s", category, category in CATEGORIES)):
+        if ok:
+            where.append(col)
+            params.append(val)
+    row = db.query_one(f"SELECT count(*) AS n FROM posts WHERE {' AND '.join(where)}", params)
+    return int(row["n"]) if row else 0
+
+
+def for_events(rows: list[dict]) -> dict[int, dict]:
+    """{event id: its live poster} for the event rows that came from a poster (so event lists can show
+    the poster image and link to the poster's own page)."""
+    ids = [r["id"] for r in rows if r.get("source_name") == "poster"]
+    if not ids:
+        return {}
+    got = db.query("SELECT * FROM posts WHERE event_id = ANY(%s) AND status = 'live'", (ids,))
+    return {p["event_id"]: p for p in got}
 
 
 def search(query: str, *, city: str | None = None, state: str | None = None, kind: str | None = None,
