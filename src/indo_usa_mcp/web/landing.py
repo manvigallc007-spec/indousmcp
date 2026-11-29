@@ -1155,6 +1155,8 @@ def sitemap(request: Request) -> Response:
         for r in db.query("SELECT * FROM posts WHERE status = 'live' OR (status = 'expired' AND "
                           "ended_at > now() - interval '90 days') ORDER BY updated_at DESC LIMIT 5000"):
             dated.append((posters.url_for(r), r["updated_at"].strftime("%Y-%m-%d")))
+        for o in posters.live_orgs():
+            dated.append((posters._base() + '/org/' + o['org_slug'], o['updated_at'].strftime('%Y-%m-%d')))
     except Exception:
         dated = []
     body = ('<?xml version="1.0" encoding="UTF-8"?>'

@@ -526,7 +526,11 @@ def public_page(request: Request) -> Response:
         maps = "https://www.google.com/maps/search/?api=1&query=" + quote(where)
         facts.append(f"<div><span class='k'>📍</span><span>{esc(where)} · "
                      f"<a href='{esc(maps)}' target='_blank' rel='noopener'>Directions</a></span></div>")
-    if p.get("organizer"):
+    org = posters.org_for(p.get("owner_email"))
+    if org:
+        facts.append(f"<div><span class='k'>🏛️</span><span>Posted by <a href='{esc(posters.org_path(org))}'>"
+                     f"{esc(org['org_name'])}</a></span></div>")
+    if p.get("organizer") and (not org or p["organizer"].strip().lower() != org["org_name"].strip().lower()):
         facts.append(f"<div><span class='k'>👥</span><span>{esc(p['organizer'])}</span></div>")
     x = posters.extras(p)
     if x["price"] or x["ticket_url"]:
@@ -670,6 +674,13 @@ _MINE_CSS = """
  .mine .ops{display:flex;gap:6px;flex-wrap:wrap}
  .mine .ops form{display:inline}
  .mine .ops button,.mine .ops a{font-size:13px;padding:6px 11px}
+ .ctc{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--panel)}
+ .ctc summary{cursor:pointer;font-weight:700}
+ .orgf{display:grid;gap:4px;max-width:560px}
+ .orgf label{font-size:13px;color:var(--muted);margin-top:6px}
+ .orgf input,.orgf textarea{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--line);
+   border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;font-size:15px}
+ .orgf button{margin-top:10px;justify-self:start}
 """
 
 _STATUS_LBL = {"live": "Live", "pending": "Being checked", "needs_info": "Needs details", "expired": "Ended",
@@ -717,11 +728,97 @@ def account_posts(request: Request) -> Response:
                      f"<span class='st {esc(p['status'])}'>{esc(_STATUS_LBL.get(p['status'], p['status']))}</span>"
                      f"<div class='muted' style='font-size:14px'>{esc(' · '.join(x for x in sub if x))}</div></div>"
                      f"<div class='ops'>{''.join(ops)}</div></div>")
+    org = posters.org_for(email) or {}
+    org_link = (f" Your public page: <a href='{esc(posters.org_path(org))}'>{esc(settings.public_web_url.rstrip('/'))}"
+                f"{esc(posters.org_path(org))}</a>" if org.get("org_slug") else "")
+    org_form = (
+        "<details class='ctc' style='margin:18px 0'" + (" open" if q.get("org") else "") + ">"
+        "<summary>🏛️ Posting for a temple, association, school or business?</summary>"
+        "<p class='muted' style='margin:6px 0'>Name it and your posters show “Posted by …”, and it gets its own page "
+        "listing everything it has posted — easy to share, and found by Google." + org_link + "</p>"
+        "<form method='post' action='/account/org' class='orgf'>"
+        f"<label>Organization name</label><input name='org_name' maxlength='120' value='{esc(org.get('org_name') or '')}' "
+        "placeholder='e.g. Hindu Temple of Edison'>"
+        f"<label>About (optional)</label><textarea name='org_about' rows='3' maxlength='1000'>{esc(org.get('org_about') or '')}</textarea>"
+        f"<label>Website (optional)</label><input name='org_website' maxlength='300' value='{esc(org.get('org_website') or '')}'>"
+        "<div style='display:grid;grid-template-columns:2fr 1fr;gap:10px'>"
+        f"<div><label>City</label><input name='org_city' maxlength='80' value='{esc(org.get('org_city') or '')}'></div>"
+        f"<div><label>State</label><input name='org_state' maxlength='2' value='{esc(org.get('org_state') or '')}'></div></div>"
+        "<p class='muted' style='font-size:13px;margin:4px 0'>Leave the name empty and save to remove the page.</p>"
+        "<button class='btn btn-primary' type='submit'>Save</button></form></details>")
+    if q.get("org"):
+        note = "<div class='msg ok'>✓ Organization saved.</div>" + note
     body = ("<h1>My posters</h1>" + note +
-            "<p><a class='btn btn-primary' href='/post'>+ Post a poster</a></p>"
+            "<p><a class='btn btn-primary' href='/post'>+ Post a poster</a></p>" + org_form
             + (f"<div class='mine'>{''.join(items)}</div>" if items else
                "<p class='muted'>You haven't posted anything yet. Drop a poster into the chat or tap “Post a poster”.</p>"))
     return shell.page("My posters", body, noindex=True, css=_MINE_CSS, width="read", active="/account")
+
+
+async def save_org(request: Request) -> Response:
+    email = portal_email(request)
+    if not email:
+        return RedirectResponse("/login?next=/account/posts", status_code=303)
+    f = await request.form()
+    posters.set_org(email, f.get("org_name") or "", f.get("org_about") or "", f.get("org_website") or "",
+                    f.get("org_city") or "", f.get("org_state") or "")
+    for p in posters.org_posts(email, include_ended=False):     # refresh their pages' search text
+        try:
+            posters._sync_kb(p, True)
+        except Exception:
+            pass
+    return RedirectResponse("/account/posts?org=1", status_code=303)
+
+
+_ORG_CSS = """
+ .orgh{padding:18px 0 6px}
+ .orgh h1{margin:0 0 6px;font-size:clamp(26px,4vw,36px)}
+ .orgh .meta{color:var(--muted);display:flex;gap:14px;flex-wrap:wrap;font-size:15px}
+ .orgh p{max-width:760px;font-size:16px}
+"""
+
+
+def org_page(request: Request) -> Response:
+    org = posters.org_by_slug(request.path_params["slug"])
+    if not org:
+        return shell.page("Not found", "<h1>Organization not found</h1><p><a href='/board'>See the Community board</a></p>",
+                          status=404, noindex=True)
+    rows = posters.org_posts(org["email"])
+    live_rows = [p for p in rows if p["status"] == "live"]
+    ended = [p for p in rows if p["status"] != "live"]
+    where = ", ".join(x for x in (org.get("org_city"), org.get("org_state")) if x)
+    meta = []
+    if where:
+        meta.append(f"📍 {esc(where)}")
+    if org.get("org_website"):
+        meta.append(f"<a href='{esc(org['org_website'])}' target='_blank' rel='noopener nofollow ugc'>🔗 "
+                    f"{esc(org['org_website'].split('://', 1)[-1][:60])}</a>")
+    meta.append(f"{len(live_rows)} live poster{'s' if len(live_rows) != 1 else ''}")
+    body = (f"<div class='orgh'><h1>{esc(org['org_name'])}</h1><div class='meta'>{' · '.join(meta)}</div>"
+            + (f"<p>{esc(org['org_about'])}</p>" if org.get("org_about") else "") + "</div>"
+            + "<h2>Coming up</h2>" + (poster_tiles(live_rows) if live_rows else
+                                    "<p class='muted'>Nothing live right now — check back soon.</p>")
+            + (("<h2 style='margin-top:26px'>Past posters</h2><div class='rel'>"
+                + "".join(f"<a href='{esc(posters.path_for(p))}'>{esc(p['title'])}</a>" for p in ended[:30])
+                + "</div>") if ended else ""))
+    url = settings.public_web_url.rstrip("/") + posters.org_path(org)
+    data: dict = {"@context": "https://schema.org", "@type": "Organization", "name": org["org_name"], "url": url}
+    if org.get("org_about"):
+        data["description"] = org["org_about"]
+    if org.get("org_website"):
+        data["sameAs"] = [org["org_website"]]
+    if where:
+        data["address"] = {"@type": "PostalAddress", "addressLocality": org.get("org_city") or "",
+                           "addressRegion": org.get("org_state") or "", "addressCountry": "US"}
+    if live_rows:
+        data["event"] = [{"@type": "Event", "name": p["title"], "url": posters.url_for(p),
+                          "startDate": _iso(p.get("start_at") or p.get("went_live_at"))}
+                         for p in live_rows if p["kind"] in ("event", "class")][:20]
+    desc = (org.get("org_about") or f"Events, classes and notices posted by {org['org_name']}")[:200]
+    img = posters.share_image_url(live_rows[0]) if live_rows else ""
+    return shell.page(org["org_name"], body, desc=desc, canonical=posters.org_path(org), image=img or "",
+                      jsonld=json.dumps(data, ensure_ascii=False, default=str).replace("<", "\\u003c"),
+                      noindex=not rows, css=TILE_CSS + _ORG_CSS + _PAGE_CSS)
 
 
 def edit_page(request: Request) -> Response:
@@ -1154,6 +1251,8 @@ routes = [
     Route("/events/{city}/{slug}", public_page, methods=["GET"]),
     Route("/posts/{city}/{slug}", public_page, methods=["GET"]),
     Route("/account/posts", account_posts, methods=["GET"]),
+    Route("/account/org", save_org, methods=["POST"]),
+    Route("/org/{slug}", org_page, methods=["GET"]),
     Route("/account/posts/{id:int}/edit", edit_page, methods=["GET"]),
     Route("/admin/posts", admin_list, methods=["GET"]),
     Route("/admin/posts/{id:int}/approve", admin_approve, methods=["POST"]),

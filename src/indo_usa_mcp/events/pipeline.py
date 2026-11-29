@@ -8,6 +8,7 @@ maintenance step purges very old ones.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -53,6 +54,23 @@ def _infer_category(text: str) -> str | None:
     return None
 
 
+_PLACE_RE = re.compile(r"(?:^|,)\s*([A-Za-z][A-Za-z .'-]{1,40}?)\s*,\s*([A-Z]{2})\b(?:\s*,?\s*\d{5}(?:-\d{4})?)?")
+
+
+def place_from_text(*texts: str | None) -> tuple[str | None, str | None]:
+    """City + state from free text such as 'Hindu Temple Society, 8418 Zuni Rd SE, Albuquerque, NM, 87108,
+    United States' (iCal LOCATION lines). The LAST ', City, ST' pair wins; ST must be a real US state."""
+    for t in texts:
+        if not t:
+            continue
+        hits = [m for m in _PLACE_RE.finditer(t) if m.group(2) in rclean._STATE_CODES]
+        if hits:
+            city = hits[-1].group(1).strip()
+            if not any(ch.isdigit() for ch in city):
+                return rclean.normalize_city(city), hits[-1].group(2)
+    return None, None
+
+
 def clean_event(c: dict) -> dict:
     name = (c.get("name") or c.get("title") or "").strip()
     start_at, end_at = _parse_dt(c.get("start_at")), _parse_dt(c.get("end_at"))
@@ -60,8 +78,15 @@ def clean_event(c: dict) -> dict:
     city, state = rclean.fill_location(c.get("city"), c.get("state"), lat, lng)
     text = " ".join(str(c.get(f) or "") for f in ("name", "festival_specials", "venue_name")).lower()
     day = start_at.date().isoformat() if start_at else ""
+    # The dedupe key keeps the city as the SOURCE gave it, so already-stored events still match.
+    key_city = city
+    if not state:
+        # Many temple calendars put the whole address in the venue line and leave city/state blank;
+        # without a state the time showed in the wrong zone and the event missed city searches + maps.
+        p_city, p_state = place_from_text(c.get("address_full"), c.get("venue_name"))
+        city, state = city or p_city, p_state
     rec = {
-        "natural_key": f"{rclean.normalize_name(name)}@{day}@{(city or '').lower()}",
+        "natural_key": f"{rclean.normalize_name(name)}@{day}@{(key_city or '').lower()}",
         "name": name,
         "category": (c.get("category") or "").lower() or _infer_category(text),
         "organizer": c.get("organizer"),
@@ -88,6 +113,30 @@ def clean_event(c: dict) -> dict:
     rec["tags"] = tagmod.extract("events", rec)
     rec["confidence_score"] = _score(rec)
     return rec
+
+
+def fill_missing_places(limit: int = 300, geocode_limit: int = 60) -> dict[str, int]:
+    """Repair stored events: city/state parsed from the address/venue text, then map coordinates for
+    street addresses (free US Census geocoder, cached). Safe to run repeatedly."""
+    from .. import geocode
+    fixed = located = 0
+    for r in db.query("SELECT id, venue_name, address_full FROM events WHERE state IS NULL AND deleted_at IS NULL "
+                      "AND (venue_name IS NOT NULL OR address_full IS NOT NULL) ORDER BY start_at DESC LIMIT %s",
+                      (limit,)):
+        city, state = place_from_text(r.get("address_full"), r.get("venue_name"))
+        if state:
+            db.execute("UPDATE events SET city = COALESCE(city, %s), state = %s, updated_at = now() WHERE id = %s",
+                       (city, state, r["id"]))
+            fixed += 1
+    for r in db.query("SELECT id, venue_name, address_full, city, state FROM events WHERE lat IS NULL "
+                      "AND state IS NOT NULL AND deleted_at IS NULL AND start_at > now() - interval '1 day' "
+                      "AND coalesce(address_full, venue_name) ~ '[0-9]' ORDER BY start_at LIMIT %s", (geocode_limit,)):
+        addr = r.get("address_full") or r.get("venue_name")
+        pt = geocode.coords_for(address=addr)
+        if pt:
+            db.execute("UPDATE events SET lat = %s, lng = %s WHERE id = %s", (pt[0], pt[1], r["id"]))
+            located += 1
+    return {"place_fixed": fixed, "geocoded": located}
 
 
 def _score(rec: dict) -> float:
@@ -120,6 +169,10 @@ def process_raw() -> dict[str, int]:
         stats["processed"] += 1
         db.execute("UPDATE event_raw SET processed = true, processed_at = now() WHERE id = %s",
                    (row["id"],))
+    try:
+        stats.update(fill_missing_places())
+    except Exception:
+        pass
     return stats
 
 

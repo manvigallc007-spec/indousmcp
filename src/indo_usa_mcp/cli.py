@@ -264,6 +264,12 @@ def cmd_poster_check(args: argparse.Namespace) -> None:
     _print(posters.self_test())
 
 
+def cmd_events_fix_places(args: argparse.Namespace) -> None:
+    """Fill city/state (and map coordinates) for stored events that only have an address line."""
+    from .events import pipeline as ep
+    _print(ep.fill_missing_places(limit=args.limit, geocode_limit=args.geocode))
+
+
 def cmd_poster_invite(args: argparse.Namespace) -> None:
     """Preview (default) or send the one-time organizer invitations."""
     from . import posters
@@ -798,6 +804,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("poster-check", help="Test poster reading end to end with a generated poster"
                    ).set_defaults(func=cmd_poster_check)
+    fp = sub.add_parser("events-fix-places", help="Fill missing event city/state/coordinates from address text")
+    fp.add_argument("--limit", type=int, default=5000)
+    fp.add_argument("--geocode", type=int, default=300)
+    fp.set_defaults(func=cmd_events_fix_places)
     pi = sub.add_parser("poster-invite", help="Preview (default) or --send the organizer poster invitations")
     pi.add_argument("--send", action="store_true")
     pi.add_argument("--limit", type=int, default=20)

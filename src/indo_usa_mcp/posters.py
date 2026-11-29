@@ -1112,6 +1112,12 @@ def kb_text(p: dict) -> str:
     parts.append(f"Where: {loc}" if loc else ("Where: online" if p.get("online") else None))
     if p.get("organizer"):
         parts.append(f"Organizer: {p['organizer']}")
+    try:
+        org = org_for(p.get("owner_email"))
+    except Exception:
+        org = None
+    if org and (org["org_name"] or "").lower() != (p.get("organizer") or "").lower():
+        parts.append(f"Posted by: {org['org_name']}")
     x = extras(p)
     if x["price"]:
         parts.append(f"Price: {x['price']}")
@@ -1511,6 +1517,69 @@ def admin_set_limits(email: str, daily: int | None, live: int | None) -> None:
 def find(path_id: int) -> dict | None:
     """A post for its public page: live, expired or pending-after-live; never removed/rejected."""
     return db.query_one("SELECT * FROM posts WHERE id = %s AND status IN ('live','expired')", (path_id,))
+
+
+# =============================================================================== organizer profiles
+def org_for(email: str | None) -> dict | None:
+    """The organization an account posts for (name + public slug), or None."""
+    if not email:
+        return None
+    r = db.query_one("SELECT org_name, org_slug, org_about, org_website, org_city, org_state FROM user_profiles "
+                     "WHERE lower(email) = lower(%s) AND org_slug IS NOT NULL", (email,))
+    return r or None
+
+
+def org_by_slug(slug: str) -> dict | None:
+    return db.query_one("SELECT email, org_name, org_slug, org_about, org_website, org_city, org_state "
+                        "FROM user_profiles WHERE org_slug = %s", (slug,))
+
+
+def set_org(email: str, name: str, about: str = "", website: str = "", city: str = "",
+            state: str = "") -> dict | None:
+    """Create/rename/clear (blank name) the account's organization profile. Slug stays stable once set."""
+    from .pipeline import clean as rclean
+    email = (email or "").strip().lower()
+    name = (name or "").strip()[:120]
+    if not name:
+        db.execute("UPDATE user_profiles SET org_name = NULL, org_slug = NULL WHERE lower(email) = %s", (email,))
+        return None
+    website = (website or "").strip()[:300]
+    if website and not re.match(r"^https?://", website, re.I):
+        website = "https://" + website.lstrip("/") if "." in website else ""
+    st = rclean.normalize_state((state or "").strip()) or None
+    st = st if st and len(st) == 2 else None
+    db.execute("INSERT INTO user_profiles (email) VALUES (%s) ON CONFLICT (email) DO NOTHING", (email,))
+    cur = db.query_one("SELECT org_slug FROM user_profiles WHERE email = %s", (email,)) or {}
+    slug = cur.get("org_slug")
+    if not slug:
+        base = slugify(name, 50)
+        slug, n = base, 2
+        while db.query_one("SELECT 1 FROM user_profiles WHERE org_slug = %s", (slug,)):
+            slug, n = f"{base}-{n}", n + 1
+    db.execute("UPDATE user_profiles SET org_name = %s, org_slug = %s, org_about = %s, org_website = %s, "
+               "org_city = %s, org_state = %s WHERE email = %s",
+               (name, slug, (about or "").strip()[:1000] or None, website or None,
+                rclean.normalize_city((city or "").strip()[:80]) or None, st, email))
+    return org_for(email)
+
+
+def org_posts(email: str, *, include_ended: bool = True, limit: int = 60) -> list[dict]:
+    status = "('live','expired')" if include_ended else "('live')"
+    return db.query(f"SELECT * FROM posts WHERE lower(owner_email) = lower(%s) AND status IN {status} "
+                    "AND (status = 'live' OR ended_at > now() - interval '365 days') "
+                    "ORDER BY (status = 'live') DESC, coalesce(start_at, went_live_at) DESC LIMIT %s", (email, limit))
+
+
+def org_path(org: dict) -> str:
+    return f"/org/{org['org_slug']}"
+
+
+def live_orgs(limit: int = 500) -> list[dict]:
+    """Organizations with at least one live or recent poster (for the sitemap)."""
+    return db.query("SELECT up.org_slug, max(p.updated_at) AS updated_at FROM user_profiles up "
+                    "JOIN posts p ON lower(p.owner_email) = lower(up.email) "
+                    "WHERE up.org_slug IS NOT NULL AND (p.status = 'live' OR (p.status = 'expired' "
+                    "AND p.ended_at > now() - interval '365 days')) GROUP BY up.org_slug LIMIT %s", (limit,))
 
 
 def live(*, city: str | None = None, state: str | None = None, kind: str | None = None,

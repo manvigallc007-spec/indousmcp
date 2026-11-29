@@ -736,3 +736,25 @@ def test_qr_code_fb_invite_and_share_target(env):
     m = client.get("/manifest.webmanifest").json()
     assert m["share_target"]["action"] == "/post/share" and m["background_color"].startswith("#")
     assert "/post/share" in client.get("/sw.js").text
+
+
+def test_organizer_profile_page(env, monkeypatch):
+    _trust()
+    monkeypatch.setattr(posts_web, "portal_email", lambda req: OWNER)
+    r = client.post("/account/org", data={"org_name": "ZZTEST Hindu Temple of Edison", "org_about": "Weekly pujas.",
+                                          "org_website": "zztemple.example.org", "org_city": "edison", "org_state": "nj"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    org = posters.org_for(OWNER)
+    assert org["org_slug"] == "zztest-hindu-temple-of-edison" and org["org_state"] == "NJ"
+    assert org["org_website"] == "https://zztemple.example.org"
+    p = posters.process(OWNER, _png(color=(5, 120, 90)))["post"]
+    page = client.get(posters.path_for(p)).text
+    assert "Posted by" in page and "/org/zztest-hindu-temple-of-edison" in page
+    o = client.get("/org/zztest-hindu-temple-of-edison")
+    assert o.status_code == 200 and p["title"] in o.text and '"@type": "Organization"' in o.text
+    assert "/org/zztest-hindu-temple-of-edison" in client.get("/sitemap.xml").text
+    assert "Posted by: ZZTEST Hindu Temple" in posters.kb_text(posters.get(p["id"]))
+    assert client.get("/org/nope-not-here").status_code == 404
+    posters.set_org(OWNER, "")                                   # blank name removes the page
+    assert posters.org_for(OWNER) is None
