@@ -18,7 +18,7 @@ from starlette.routing import Route
 
 from .. import db, posters
 from ..config import settings
-from . import shell
+from . import i18n, shell
 from .auth import portal_email, require_admin, verify_captcha
 from .common import admin_page, captcha_field, esc, share_html, state_select
 
@@ -44,8 +44,55 @@ _ERR = {
 }
 
 
+def _t(key: str, **kw) -> str:
+    """UI string in the visitor's language (Hindi / Telugu / English); poster CONTENT is never translated."""
+    s = i18n.tr(key)
+    return s.format(**kw) if kw else s
+
+
+def kind_label(kind: str, *, long: bool = False) -> str:
+    return _t(("pkl_" if long else "pk_") + kind) if kind in posters.KINDS else ""
+
+
+def cat_label(cat: str) -> str:
+    return _t("pc_" + cat) if cat in posters.CATEGORIES else ""
+
+
 def err_text(code: str | None) -> str:
+    if i18n.lang() != "en":
+        key = "e_" + (code or "")
+        return _t(key if key in i18n._T else "e_generic", mb=settings.max_upload_mb)
     return _ERR.get(code or "", "Sorry, that didn't work.").format(mb=settings.max_upload_mb)
+
+
+def _status_msg(p: dict, msg_en: str | None) -> str | None:
+    """posters.describe_status in the visitor's language (English passes through unchanged)."""
+    if i18n.lang() == "en":
+        return msg_en
+    title = p.get("title") or "…"
+    st = p.get("status")
+    if st == "live" and p.get("expires_at"):
+        e = p["expires_at"].astimezone(posters._tz(p.get("state")))
+        out = _t("st_live", title=title, until=f"{e:%a %b} {e.day}", days=settings.posts_max_days)
+    elif st == "pending":
+        why = ", ".join(_t("rr_" + r) for r in (p.get("review_reason") or "").split(",") if r)
+        out = _t("st_pending", title=title, why=why)
+    elif st == "needs_info":
+        out = _t("st_needs", title=title)
+    else:
+        return msg_en
+    if (msg_en or "").startswith("You've already sent this poster."):
+        out = _t("st_already") + " " + out
+    return out
+
+
+def _question(p: dict, ask: str | None, q_en: str | None) -> str | None:
+    if not ask or i18n.lang() == "en":
+        return q_en
+    q = _t("q_" + ask)
+    if p.get("review_reason") == "past" and ask == "date":
+        q = _t("q_past") + q
+    return q
 
 
 def _json_post(p: dict) -> dict:
@@ -87,11 +134,11 @@ def signin_links(nxt: str) -> list[dict]:
     q = "?next=" + quote(nxt, safe="/")
     out = []
     if settings.google_oauth_enabled:
-        out.append({"label": "Continue with Google", "url": "/portal/google" + q, "primary": True})
+        out.append({"label": _t("si_google"), "url": "/portal/google" + q, "primary": True})
     if getattr(settings, "facebook_login_enabled", False):
-        out.append({"label": "Continue with Facebook", "url": "/auth/facebook" + q})
-    out.append({"label": "Sign in with email", "url": "/login" + q})
-    out.append({"label": "Create a free account", "url": "/signup" + q})
+        out.append({"label": _t("si_facebook"), "url": "/auth/facebook" + q})
+    out.append({"label": _t("si_email"), "url": "/login" + q})
+    out.append({"label": _t("si_new"), "url": "/signup" + q})
     return out
 
 
@@ -104,13 +151,20 @@ def result_json(res: dict, status: int = 200, *, nxt: str = "/post") -> JSONResp
         return JSONResponse(body, status_code=401 if code in ("needs_login", "guest_limit") else
                             400 if status == 200 else status)
     if res.get("guest"):
-        pv = res["preview"]
+        pv = dict(res["preview"])
+        if pv.get("kind_key"):
+            pv["kind"] = kind_label(pv["kind_key"], long=True)
+        if pv.get("category_key"):
+            pv["category"] = cat_label(pv["category_key"])
+        if pv.get("missing"):
+            pv["missing_text"] = _t("g_after", fields=", ".join(_t("f_" + ("date" if m == "date" else m))
+                                                                 for m in pv["missing"]))
         return JSONResponse({"ok": True, "guest": True, "preview": pv, "signin": signin_links(nxt),
-                             "message": "Here's what I read from your poster. Sign in (10 seconds — Google works) "
-                                        "and it goes up right away. Nothing is published until you do."})
+                             "message": _t("g_msg")})
     p = res["post"]
-    return JSONResponse({"ok": True, "status": p["status"], "message": res.get("message"),
-                         "question": res.get("question"), "ask": res.get("ask"), "post": _json_post(p),
+    return JSONResponse({"ok": True, "status": p["status"], "message": _status_msg(p, res.get("message")),
+                         "question": _question(p, res.get("ask"), res.get("question")), "ask": res.get("ask"),
+                         "post": _json_post(p),
                          "url": posters.path_for(p) if p["status"] == "live" else None,
                          "share": share_links(p) if p["status"] == "live" else None})
 
@@ -247,7 +301,7 @@ _CSS = """
  @media(max-width:520px){.pv form{grid-template-columns:1fr}}
  .pv label{font-size:13px;color:var(--muted);margin-top:6px;display:block}
  .pv .miss input,.pv .miss select{border-color:var(--danger,#c0392b);background:var(--danger-tint,#fdecea)}
- .pv .miss label::after{content:' — needed';color:var(--danger,#c0392b);font-weight:700}
+ .pv .miss label::after{content:' — ' attr(data-need);color:var(--danger,#c0392b);font-weight:700}
  .msg{padding:12px 14px;border-radius:12px;margin:12px 0;background:var(--panel-2)}
  .msg.ok{background:var(--ok-tint,#e8f6ee)}
  .msg.err{background:var(--danger-tint,#fdecea)}
@@ -272,62 +326,62 @@ document.addEventListener('paste',ev=>{const it=[...(ev.clipboardData||{}).items
 [inp,cam].forEach(i=>i&&i.addEventListener('change',()=>{const f=i.files&&i.files[0];i.value='';if(f)send(f);}));
 function bar(p){prog.hidden=false;prog.firstChild.style.width=p+'%';}
 function send(file){
-  out.innerHTML='<div class="msg">Reading your poster… this takes a few seconds.</div>';bar(15);
+  out.innerHTML='<div class="msg">'+esc(L.js_reading)+'</div>';bar(15);
   let p=15,secs=0;const t=setInterval(()=>{p=Math.min(92,p+3);bar(p);secs++;
-    if(secs===12)out.firstChild.textContent='Still reading… busy posters can take up to a minute.';},1000);
+    if(secs===12)out.firstChild.textContent=L.js_still;},1000);
   const fd=new FormData();fd.append('poster',file);
   const ac=new AbortController();const kill=setTimeout(()=>ac.abort(),100000);
   fetch('/post/upload',{method:'POST',body:fd,signal:ac.signal}).then(r=>r.json()).then(d=>{clearInterval(t);clearTimeout(kill);bar(100);
     setTimeout(()=>prog.hidden=true,500);show(d);}).catch(e=>{clearInterval(t);clearTimeout(kill);prog.hidden=true;
-    out.innerHTML='<div class="msg err">'+(e&&e.name==='AbortError'?'That took too long — the poster reader is busy. Please try again in a minute.':'That upload didn’t go through — please try again.')+'</div>';});
+    out.innerHTML='<div class="msg err">'+esc(e&&e.name==='AbortError'?L.js_toolong:L.js_failed)+'</div>';});
 }
-const CATS=__CATS__,KINDS=__KINDS__,STATES=__STATES__;
+const CATS=__CATS__,KINDS=__KINDS__,STATES=__STATES__,L=__L__;
 function opt(map,sel){return Object.entries(map).map(([k,v])=>`<option value="${k}"${k===sel?' selected':''}>${esc(v)}</option>`).join('');}
 function f(p,name,label,type,full){const miss=(p.missing||[]).includes(name==='start_date'?'date':name==='city'||name==='state'?'city':name);
-  return `<div class="${full?'full ':''}${miss?'miss':''}"><label>${label}</label><input name="${name}" type="${type||'text'}" value="${esc(p[name])}"></div>`;}
+  return `<div class="${full?'full ':''}${miss?'miss':''}"><label data-need="${esc(L.f_needed)}">${esc(label)}</label><input name="${name}" type="${type||'text'}" value="${esc(p[name])}"></div>`;}
 function signin(list){return '<div class="sgn">'+(list||[]).map(s=>`<a class="btn ${s.primary?'btn-primary':'btn-ghost'}" href="${esc(s.url)}">${esc(s.label)}</a>`).join('')+'</div>';}
 function shareBox(s){if(!s)return '';
-  return `<div class="shr"><b>📣 Share it so more people come</b><div class="sgn">
+  return `<div class="shr"><b>${esc(L.sh_head)}</b><div class="sgn">
   <a class="btn btn-primary" target="_blank" rel="noopener" href="${esc(s.whatsapp)}">WhatsApp</a>
   <a class="btn btn-ghost" target="_blank" rel="noopener" href="${esc(s.facebook)}">Facebook</a>
   <a class="btn btn-ghost" target="_blank" rel="noopener" href="${esc(s.x)}">X</a>
-  <button type="button" class="btn btn-ghost" data-copy="${esc(s.url)}">Copy link</button></div>
-  <div class="muted" style="font-size:13px;margin-top:6px">Tip: post it in your community WhatsApp groups — that's where most people find events.</div></div>`;}
+  <button type="button" class="btn btn-ghost" data-copy="${esc(s.url)}">${esc(L.sh_copy)}</button></div>
+  <div class="muted" style="font-size:13px;margin-top:6px">${esc(L.sh_tip)}</div></div>`;}
 out.addEventListener('click',ev=>{const b=ev.target.closest('[data-copy]');if(!b)return;
-  (navigator.clipboard?navigator.clipboard.writeText(b.dataset.copy):Promise.reject()).then(()=>{b.textContent='Copied ✓';},()=>{prompt('Copy this link',b.dataset.copy);});});
+  (navigator.clipboard?navigator.clipboard.writeText(b.dataset.copy):Promise.reject()).then(()=>{b.textContent=L.sh_copied;},()=>{prompt('Copy this link',b.dataset.copy);});});
 function guest(d){const v=d.preview||{};
-  const rows=[['What',[v.kind,v.category].filter(Boolean).join(' · ')],['When',v.when],['Where',v.where],['Price',v.price]]
-    .filter(r=>r[1]).map(r=>`<div><span class="muted">${r[0]}</span> ${esc(r[1])}</div>`).join('');
+  const rows=[[L.g_what,[v.kind,v.category].filter(Boolean).join(' · ')],[L.g_when,v.when],[L.g_where,v.where],[L.g_price,v.price]]
+    .filter(r=>r[1]).map(r=>`<div><span class="muted">${esc(r[0])}</span> ${esc(r[1])}</div>`).join('');
   out.innerHTML=`<div class="msg ok">${esc(d.message)}</div><div class="pv"><div>${v.image?`<img src="${esc(v.image)}" alt="Your poster">`:''}</div>
   <div><h2 style="margin:0 0 6px">${esc(v.title||'Your poster')}</h2>${v.description?`<p>${esc(v.description)}</p>`:''}<div class="gfacts">${rows}</div>
-  ${(v.missing||[]).length?'<p class="muted">After you sign in I\'ll ask for the '+esc(v.missing.join(' and '))+'.</p>':''}
+  ${v.missing_text?'<p class="muted">'+esc(v.missing_text)+'</p>':''}
   ${signin(d.signin)}</div></div>`;
   out.scrollIntoView({behavior:'smooth',block:'start'});}
 if(/[?&]shared=1/.test(location.search)&&window.caches){caches.open('na-share').then(c=>c.match('/shared-poster').then(r=>{
   if(!r)return;c.delete('/shared-poster');history.replaceState(null,'','/post');
   r.blob().then(b=>send(new File([b],decodeURIComponent(r.headers.get('x-name')||'poster'),{type:b.type||'image/jpeg'})));}));}
-if(window.__POSTER_CLAIM){out.innerHTML='<div class="msg">Publishing the poster you dropped in…</div>';
+if(window.__POSTER_CLAIM){out.innerHTML='<div class="msg">'+esc(L.js_publishing)+'</div>';
   fetch('/post/claim',{method:'POST'}).then(r=>r.json()).then(d=>{if(d.ok||d.error!=='draft_expired')show(d);else out.innerHTML='';}).catch(()=>{out.innerHTML='';});}
 function show(d){
   if(d.ok&&d.guest)return guest(d);
   if(!d.ok){out.innerHTML=`<div class="msg err">${esc(d.message)}</div>`+(d.signin?signin(d.signin):'');return;}
   const p=d.post,live=d.status==='live';
   let head=`<div class="msg ${live?'ok':''}">${esc(d.message)}${d.question?'<br><b>'+esc(d.question)+'</b>':''}</div>`;
-  if(live)head+=`<p><a class="btn btn-primary" href="${esc(p.url)}">View your poster →</a> <a class="btn btn-ghost" href="/account/posts">My posters</a></p>`+shareBox(d.share);
+  if(live)head+=`<p><a class="btn btn-primary" href="${esc(p.url)}">${esc(L.b_view)}</a> <a class="btn btn-ghost" href="/account/posts">${esc(L.b_mine)}</a></p>`+shareBox(d.share);
   const stMiss=(p.missing||[]).includes('city');
   out.innerHTML=head+`<div class="pv"><div>${p.image?`<img src="${esc(p.image)}" alt="Your poster">`:''}</div>
-  <form id="pe"><div class="full"><label>What is it?</label><select name="kind">${opt(KINDS,p.kind)}</select></div>
-  <div class="full"><label>Category</label><select name="category">${opt(CATS,p.category)}</select></div>
-  ${f(p,'title','Title','text',true)}
-  <div class="full"><label>Description</label><textarea name="description" rows="3">${esc(p.description)}</textarea></div>
-  ${f(p,'start_date','Date','date')}${f(p,'start_time','Time','time')}
-  <div><label>End date (optional)</label><input name="end_date" type="date" value="${esc(p.end_date)}"></div>
-  ${f(p,'recurrence','Repeats (classes)','text')}
-  <div class="full"><label><input type="checkbox" name="online" ${p.online?'checked':''}> Online / virtual</label></div>
-  ${f(p,'venue','Venue','text',true)}${f(p,'address','Address','text',true)}
-  ${f(p,'city','City','text')}<div class="${stMiss?'miss':''}"><label>State</label><select name="state"><option value="">—</option>${STATES.map(s=>`<option${s===p.state?' selected':''}>${s}</option>`).join('')}</select></div>
-  ${f(p,'phone','Phone','tel')}${f(p,'website','Website','url')}${f(p,'organizer','Organizer','text',true)}
-  <div class="full" style="margin-top:12px"><button type="submit" class="btn btn-primary">${live?'Save changes':'Publish'}</button></div></form></div>`;
+  <form id="pe"><div class="full"><label>${esc(L.f_what)}</label><select name="kind">${opt(KINDS,p.kind)}</select></div>
+  <div class="full"><label>${esc(L.f_category)}</label><select name="category">${opt(CATS,p.category)}</select></div>
+  ${f(p,'title',L.f_title,'text',true)}
+  <div class="full"><label>${esc(L.f_desc)}</label><textarea name="description" rows="3">${esc(p.description)}</textarea></div>
+  ${f(p,'start_date',L.f_date,'date')}${f(p,'start_time',L.f_time,'time')}
+  <div><label>${esc(L.f_end)}</label><input name="end_date" type="date" value="${esc(p.end_date)}"></div>
+  ${f(p,'recurrence',L.f_repeat,'text')}
+  <div class="full"><label><input type="checkbox" name="online" ${p.online?'checked':''}> ${esc(L.f_online)}</label></div>
+  ${f(p,'venue',L.f_venue,'text',true)}${f(p,'address',L.f_address,'text',true)}
+  ${f(p,'city',L.f_city,'text')}<div class="${stMiss?'miss':''}"><label data-need="${esc(L.f_needed)}">${esc(L.f_state)}</label><select name="state"><option value="">—</option>${STATES.map(s=>`<option${s===p.state?' selected':''}>${s}</option>`).join('')}</select></div>
+  ${f(p,'phone',L.f_phone,'tel')}${f(p,'website',L.f_website,'url')}${f(p,'organizer',L.f_organizer,'text',true)}
+  <div class="full" style="margin-top:12px"><button type="submit" class="btn btn-primary">${esc(live?L.f_save:L.f_publish)}</button></div></form></div>`;
   document.getElementById('pe').addEventListener('submit',ev=>{ev.preventDefault();
     const fd=new FormData(ev.target),o={};fd.forEach((v,k)=>o[k]=v);o.online=!!fd.get('online');
     fetch('/post/'+p.id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)})
@@ -343,7 +397,7 @@ _STATES = ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI
 
 
 def _channels_html() -> str:
-    bits = ["<span>💬 Drop it into Dost's chat</span>"]
+    bits = [f"<span>{esc(_t('pp_chan_chat'))}</span>"]
     if settings.poster_inbox_enabled:
         bits.append(f"<span>✉️ Email it to <b>{esc(settings.poster_inbox_address)}</b></span>")
     if settings.whatsapp_enabled and settings.whatsapp_display_number:
@@ -355,35 +409,36 @@ def _channels_html() -> str:
 def post_page(request: Request) -> HTMLResponse:
     email = portal_email(request)
     days = settings.posts_max_days
-    intro = (f"<h1>Post a poster</h1><p class='muted'>Drop in an event, class, business promotion or community "
-             f"notice. {esc(settings.assistant_name)} reads it, files it under the right category and city, and "
-             f"puts it up for {days} days — extend it another {days} days whenever you like.</p>")
-    steps = ("<div class='steps'><div><b>1 · Drop it in</b>Photo, screenshot or PDF. Any language.</div>"
-             "<div><b>2 · Check it</b>We fill in the date, place and details for you.</div>"
-             f"<div><b>3 · It's live</b>On {esc(settings.platform_name)}, in search and in "
-             f"{esc(settings.assistant_name)}'s answers.</div></div>")
+    aname, plat = settings.assistant_name, settings.platform_name
+    intro = (f"<h1>{esc(_t('pp_title'))}</h1><p class='muted'>{esc(_t('pp_intro', aname=aname, days=days))}</p>")
+    steps = (f"<div class='steps'><div><b>{esc(_t('pp_s1'))}</b>{esc(_t('pp_s1d'))}</div>"
+             f"<div><b>{esc(_t('pp_s2'))}</b>{esc(_t('pp_s2d'))}</div>"
+             f"<div><b>{esc(_t('pp_s3'))}</b>{esc(_t('pp_s3d', plat=plat, aname=aname))}</div></div>")
     signin = ""
     if not email:
-        signin = ("<div class='msg'>No account needed to start — drop your poster in and see what "
-                  f"{esc(settings.assistant_name)} reads. To publish it you'll sign in (Google takes 10 seconds), so you "
-                  "can extend, edit or end it later.</div>")
+        signin = f"<div class='msg'>{esc(_t('pp_guest', aname=aname))}</div>"
     elif not posters.reading_enabled():
-        signin = ("<div class='msg err'>Poster reading is being switched on — uploads will work "
-                  "shortly.</div>")
+        signin = f"<div class='msg err'>{esc(_t('pp_reading_off'))}</div>"
     accept = posters.ACCEPT_ATTR
-    zone = (f"<div class='pz' id='pz' role='button' tabindex='0' aria-label='Choose a poster file'>"
-            f"<div class='big'>🖼️</div><h2>Drop your poster here</h2>"
-            "<div class='muted'>or paste a screenshot · JPG, PNG, WEBP, HEIC or a 1-page PDF · "
-            f"up to {settings.max_upload_mb} MB</div>"
-            "<div class='btns'><button type='button' class='btn btn-primary' onclick=\"document.getElementById('pf').click()\">Choose file</button>"
-            "<button type='button' class='btn btn-ghost' onclick=\"document.getElementById('pc').click()\">📷 Take a photo</button></div>"
+    zone = (f"<div class='pz' id='pz' role='button' tabindex='0' aria-label='{esc(_t('pp_choose'))}'>"
+            f"<div class='big'>🖼️</div><h2>{esc(_t('pp_drop'))}</h2>"
+            f"<div class='muted'>{esc(_t('pp_drop_sub', mb=settings.max_upload_mb))}</div>"
+            "<div class='btns'><button type='button' class='btn btn-primary' onclick=\"document.getElementById('pf').click()\">"
+            f"{esc(_t('pp_choose'))}</button>"
+            "<button type='button' class='btn btn-ghost' onclick=\"document.getElementById('pc').click()\">"
+            f"{esc(_t('pp_photo'))}</button></div>"
             f"<input type='file' id='pf' accept='{accept}'><input type='file' id='pc' accept='image/*' capture='environment'>"
             "</div><div class='prog' id='prog' hidden><i></i></div><div id='pout'></div>")
-    js = (_JS.replace("__CATS__", json.dumps(posters.CATEGORIES)).replace("__KINDS__", json.dumps(posters.KINDS))
-          .replace("__STATES__", json.dumps(_STATES)))
+    js_l = {k: _t(k) for k in i18n._T if k.startswith(("js_", "f_", "g_", "sh_", "b_"))}
+    cats = {k: cat_label(k) for k in posters.CATEGORIES}
+    kinds = {k: kind_label(k, long=True) for k in posters.KINDS}
+    js = (_JS.replace("__CATS__", json.dumps(cats, ensure_ascii=False))
+          .replace("__KINDS__", json.dumps(kinds, ensure_ascii=False))
+          .replace("__STATES__", json.dumps(_STATES)).replace("__L__", json.dumps(js_l, ensure_ascii=False)
+                                                               .replace("<", "\\u003c")))
     claim = "<script>window.__POSTER_CLAIM=1</script>" if email and has_draft(request) else ""
     body = intro + signin + zone + _channels_html() + steps + claim + f"<script>{js}</script>"
-    return shell.page("Post a poster", body, canonical="/post", css=_CSS, width="read", noindex=False)
+    return shell.page(_t("pp_title"), body, canonical="/post", css=_CSS, width="read", noindex=False)
 
 
 # =============================================================================== public page
@@ -513,28 +568,28 @@ def public_page(request: Request) -> Response:
         return RedirectResponse(canon, status_code=301)
     ended = p["status"] == "expired"
     noindex = ended and p.get("ended_at") is not None and p["ended_at"] < posters._now() - dt.timedelta(days=90)
-    kind_lbl = posters.KINDS.get(p["kind"], "")
-    cat_lbl = posters.CATEGORIES.get(p["category"], "")
+    kind_lbl = kind_label(p["kind"], long=True)
+    cat_lbl = cat_label(p["category"])
     where = ", ".join(x for x in (p.get("venue"), p.get("address"), p.get("city"), p.get("state")) if x)
     facts = []
     when = _fmt_when(p)
     if when:
         facts.append(f"<div><span class='k'>🗓</span><span>{when}</span></div>")
     if p.get("online"):
-        facts.append("<div><span class='k'>💻</span><span>Online</span></div>")
+        facts.append(f"<div><span class='k'>💻</span><span>{esc(_t('v_online'))}</span></div>")
     if where:
         maps = "https://www.google.com/maps/search/?api=1&query=" + quote(where)
         facts.append(f"<div><span class='k'>📍</span><span>{esc(where)} · "
-                     f"<a href='{esc(maps)}' target='_blank' rel='noopener'>Directions</a></span></div>")
+                     f"<a href='{esc(maps)}' target='_blank' rel='noopener'>{esc(_t('v_directions'))}</a></span></div>")
     org = posters.org_for(p.get("owner_email"))
     if org:
-        facts.append(f"<div><span class='k'>🏛️</span><span>Posted by <a href='{esc(posters.org_path(org))}'>"
+        facts.append(f"<div><span class='k'>🏛️</span><span>{esc(_t('v_posted_by'))} <a href='{esc(posters.org_path(org))}'>"
                      f"{esc(org['org_name'])}</a></span></div>")
     if p.get("organizer") and (not org or p["organizer"].strip().lower() != org["org_name"].strip().lower()):
         facts.append(f"<div><span class='k'>👥</span><span>{esc(p['organizer'])}</span></div>")
     x = posters.extras(p)
     if x["price"] or x["ticket_url"]:
-        tk = (f" · <a href='{esc(x['ticket_url'])}' target='_blank' rel='noopener nofollow ugc'>Tickets / RSVP</a>"
+        tk = (f" · <a href='{esc(x['ticket_url'])}' target='_blank' rel='noopener nofollow ugc'>{esc(_t('v_tickets'))}</a>"
               if x["ticket_url"] else "")
         facts.append(f"<div><span class='k'>🎟</span><span>{esc(x['price'] or '')}{tk}</span></div>")
     if x["performers"]:
@@ -546,40 +601,40 @@ def public_page(request: Request) -> Response:
                      f"rel='noopener nofollow ugc'>{esc(p['website'].split('://', 1)[-1][:60])}</a></div>")
     acts = [share_html(canon, p["title"])]
     if p["kind"] in ("event", "class") and p.get("start_at") and not ended:
-        acts.append(f"<a class='btn btn-ghost' href='/post/{p['id']}.ics'>📅 Add to calendar</a>")
+        acts.append(f"<a class='btn btn-ghost' href='/post/{p['id']}.ics'>{esc(_t('v_calendar'))}</a>")
     contact = ""
     if not ended:
         sent = request.query_params.get("sent")
-        contact = ("<div class='msg ok'>✓ Message sent to the organizer.</div>" if sent else
-                   "<details class='ctc'><summary>✉️ Contact the organizer</summary>"
+        contact = (f"<div class='msg ok'>{esc(_t('v_sent'))}</div>" if sent else
+                   f"<details class='ctc'><summary>{esc(_t('v_contact'))}</summary>"
                    f"<form method='post' action='/post/{p['id']}/contact'>"
-                   "<label>Your name</label><input name='name' required maxlength='80'>"
-                   "<label>Your email</label><input name='email' type='email' required>"
-                   "<label>Message</label><textarea name='body' rows='4' required maxlength='2000'></textarea>"
-                   + captcha_field() + "<button type='submit' class='btn btn-primary'>Send</button></form></details>")
+                   f"<label>{esc(_t('v_your_name'))}</label><input name='name' required maxlength='80'>"
+                   f"<label>{esc(_t('v_your_email'))}</label><input name='email' type='email' required>"
+                   f"<label>{esc(_t('v_message'))}</label><textarea name='body' rows='4' required maxlength='2000'></textarea>"
+                   + captcha_field() + f"<button type='submit' class='btn btn-primary'>{esc(_t('v_send'))}</button></form></details>")
     qr_html = ""
     if not ended:
-        qr_html = ("<details class='ctc'><summary>📱 QR code for this page</summary>"
-                   "<p class='muted' style='margin:6px 0'>Print it on your flyer or show it at the door — "
-                   "people scan it to see the details and share them.</p>"
+        qr_html = (f"<details class='ctc'><summary>{esc(_t('v_qr'))}</summary>"
+                   f"<p class='muted' style='margin:6px 0'>{esc(_t('v_qr_tip'))}</p>"
                    f"<img src='/post/{p['id']}/qr.svg' alt='QR code linking to this page' width='180' height='180' "
                    "loading='lazy' style='background:var(--logo-bg);border-radius:8px;padding:6px'>"
-                   f"<p><a class='btn btn-ghost' href='/post/{p['id']}/qr.svg?download=1'>Download QR code</a></p></details>")
+                   f"<p><a class='btn btn-ghost' href='/post/{p['id']}/qr.svg?download=1'>{esc(_t('v_qr_dl'))}</a></p></details>")
     orig = ""
     if p.get("text_orig"):
         # Every word printed on the poster (performers, sponsors, prices, menus) as real page text, so
         # search engines and AI crawlers -- which can't read the image -- can find and quote it.
         lang = p.get("lang") or "en"
-        lbl = "What the poster says" if lang == "en" else f"What the poster says (original, {esc(lang)})"
+        lbl = esc(_t("v_says")) if lang == "en" else esc(_t("v_says_orig", lang=lang))
         orig = (f"<details open style='margin-top:14px'><summary>{lbl}</summary>"
                 f"<div class='orig' lang='{esc(lang)}'>{esc(p['text_orig'])}</div></details>")
-    ended_html = ("<div class='ended'><b>This has ended.</b> " + (
-        "See what's coming up below.</div>")) if ended else ""
+    ended_html = (f"<div class='ended'><b>{esc(_t('v_ended'))}</b> {esc(_t('v_ended_more'))}</div>"
+                  if ended else "")
     related = posters.live(city=p.get("city"), state=p.get("state"), limit=6) if p.get("city") else []
     related = [r for r in related if r["id"] != p["id"]][:5]
-    rel_html = ("<div class='rel' style='margin-top:20px'><h3>More near " + esc(p.get("city") or "you") + "</h3>"
+    rel_html = ("<div class='rel' style='margin-top:20px'><h3>"
+                + esc(_t("v_more_near", city=p.get("city") or _t("v_you"))) + "</h3>"
                 + "".join(f"<a href='{esc(posters.path_for(r))}'>{esc(r['title'])}</a>" for r in related)
-                + "<a href='/events'>All upcoming events →</a></div>")
+                + f"<a href='/events'>{esc(_t('v_all_events'))}</a></div>")
     poster_img = (f"<div class='poster'><img src='/uploads/{esc(p['image_path'])}' alt='{esc(p['title'])} poster' "
                   f"width='{p.get('image_w') or ''}' height='{p.get('image_h') or ''}'></div>"
                   if p.get("image_path") else "<div></div>")
@@ -687,6 +742,10 @@ _STATUS_LBL = {"live": "Live", "pending": "Being checked", "needs_info": "Needs 
                "rejected": "Not published"}
 
 
+def _status_lbl(st: str) -> str:
+    return _t("mp_" + st) if st in _STATUS_LBL else st
+
+
 def account_posts(request: Request) -> Response:
     email = portal_email(request)
     if not email:
@@ -695,9 +754,9 @@ def account_posts(request: Request) -> Response:
     note = ""
     q = request.query_params
     if q.get("extended"):
-        note = "<div class='msg ok'>✓ Extended another " + str(settings.posts_max_days) + " days.</div>"
+        note = f"<div class='msg ok'>{esc(_t('mp_extended', days=settings.posts_max_days))}</div>"
     elif q.get("saved"):
-        note = "<div class='msg ok'>✓ Saved.</div>"
+        note = f"<div class='msg ok'>{esc(_t('mp_saved'))}</div>"
     elif q.get("err"):
         note = f"<div class='msg err'>{esc(err_text(q.get('err')) if q.get('err') in _ERR else 'That poster can’t be extended — the event may already be over.')}</div>"
     items = []
@@ -707,25 +766,28 @@ def account_posts(request: Request) -> Response:
         if p["status"] == "live" and p.get("expires_at"):
             left = p["expires_at"] - posters._now()
             days = max(0, left.days)
-            sub.append(f"up until {p['expires_at'].astimezone(tz):%a %b %d} ({days or '<1'} day{'s' if days != 1 else ''} left)")
+            left = _t("mp_day" if days <= 1 else "mp_days", n=days or "<1")
+            sub.append(_t("mp_until", date=f"{p['expires_at'].astimezone(tz):%a %b %d}", left=left))
         if p["status"] == "pending":
-            sub.append(", ".join(posters.REASON_TEXT.get(r, r) for r in (p.get("review_reason") or "").split(",") if r))
+            sub.append(", ".join(_t("rr_" + r) for r in (p.get("review_reason") or "").split(",") if r))
         if p["status"] == "needs_info":
-            sub.append("needs: " + ", ".join(p.get("missing") or []))
+            sub.append(_t("mp_needs", what=", ".join(_t("f_" + m) for m in (p.get("missing") or []))))
         ops = []
         if p["status"] in ("live", "expired"):
-            ops.append(f"<a class='btn btn-ghost' href='{esc(posters.path_for(p))}'>View</a>")
-            ops.append(f"<form method='post' action='/posts/{p['id']}/extend'><button class='btn btn-primary'>Extend {settings.posts_max_days} days</button></form>")
-        ops.append(f"<a class='btn btn-ghost' href='/account/posts/{p['id']}/edit'>Edit</a>")
+            ops.append(f"<a class='btn btn-ghost' href='{esc(posters.path_for(p))}'>{esc(_t('mp_view'))}</a>")
+            ops.append(f"<form method='post' action='/posts/{p['id']}/extend'><button class='btn btn-primary'>"
+                       f"{esc(_t('mp_extend', days=settings.posts_max_days))}</button></form>")
+        ops.append(f"<a class='btn btn-ghost' href='/account/posts/{p['id']}/edit'>{esc(_t('mp_edit'))}</a>")
         if p["status"] == "live":
-            ops.append(f"<form method='post' action='/posts/{p['id']}/end'><button class='btn btn-ghost'>End now</button></form>")
-        ops.append(f"<form method='post' action='/posts/{p['id']}/delete' onsubmit=\"if(!this.dataset.ok){{this.dataset.ok=1;"
-                   "this.querySelector('button').textContent='Tap again to delete';return false}\">"
-                   "<button class='btn btn-ghost'>Delete</button></form>")
+            ops.append(f"<form method='post' action='/posts/{p['id']}/end'><button class='btn btn-ghost'>{esc(_t('mp_end'))}</button></form>")
+        ops.append(f"<form method='post' action='/posts/{p['id']}/delete' data-again='{esc(_t('mp_delete2'))}' "
+                   "onsubmit=\"if(!this.dataset.ok){this.dataset.ok=1;"
+                   "this.querySelector('button').textContent=this.dataset.again;return false}\">"
+                   f"<button class='btn btn-ghost'>{esc(_t('mp_delete'))}</button></form>")
         img = (f"<img src='{esc(posters.thumb_src(p))}' alt='' loading='lazy'>" if p.get("image_path")
                else "<img alt=''>")
         items.append(f"<div class='it'>{img}<div><b>{esc(p.get('title') or 'Untitled poster')}</b> "
-                     f"<span class='st {esc(p['status'])}'>{esc(_STATUS_LBL.get(p['status'], p['status']))}</span>"
+                     f"<span class='st {esc(p['status'])}'>{esc(_status_lbl(p['status']))}</span>"
                      f"<div class='muted' style='font-size:14px'>{esc(' · '.join(x for x in sub if x))}</div></div>"
                      f"<div class='ops'>{''.join(ops)}</div></div>")
     org = posters.org_for(email) or {}
@@ -748,11 +810,11 @@ def account_posts(request: Request) -> Response:
         "<button class='btn btn-primary' type='submit'>Save</button></form></details>")
     if q.get("org"):
         note = "<div class='msg ok'>✓ Organization saved.</div>" + note
-    body = ("<h1>My posters</h1>" + note +
-            "<p><a class='btn btn-primary' href='/post'>+ Post a poster</a></p>" + org_form
+    body = (f"<h1>{esc(_t('b_mine'))}</h1>" + note +
+            f"<p><a class='btn btn-primary' href='/post'>{esc(_t('mp_new'))}</a></p>" + org_form
             + (f"<div class='mine'>{''.join(items)}</div>" if items else
-               "<p class='muted'>You haven't posted anything yet. Drop a poster into the chat or tap “Post a poster”.</p>"))
-    return shell.page("My posters", body, noindex=True, css=_MINE_CSS, width="read", active="/account")
+               f"<p class='muted'>{esc(_t('mp_none'))}</p>"))
+    return shell.page(_t("b_mine"), body, noindex=True, css=_MINE_CSS, width="read", active="/account")
 
 
 async def save_org(request: Request) -> Response:
@@ -1116,8 +1178,8 @@ def _tile_when(p: dict) -> str:
 def _tile_label(p: dict) -> str:
     """'Event · Garba / Dandiya', 'Class · Dance & Cultural', or just 'Promotion' / 'Notice'."""
     if p["kind"] in ("promo", "notice"):
-        return _KIND_SHORT[p["kind"]]
-    return f"{_KIND_SHORT.get(p['kind'], '')} · {posters.CATEGORIES.get(p['category'], '')}"
+        return kind_label(p["kind"])
+    return f"{kind_label(p['kind'])} · {cat_label(p['category'])}"
 
 
 def poster_tiles(rows: list[dict], *, row: bool = False) -> str:
@@ -1128,7 +1190,7 @@ def poster_tiles(rows: list[dict], *, row: bool = False) -> str:
     for p in rows:
         img = (f"<img src='{esc(posters.thumb_src(p))}' alt='' loading='lazy' decoding='async'>"
                if p.get("image_path") else "")
-        where = ", ".join(x for x in (p.get("city"), p.get("state")) if x) or ("Online" if p.get("online") else "")
+        where = ", ".join(x for x in (p.get("city"), p.get("state")) if x) or (_t("v_online") if p.get("online") else "")
         meta = " · ".join(x for x in (_tile_when(p), where) if x)
         out.append(f"<a class='ptile' href='{esc(posters.path_for(p))}'><span class='pt-img'>{img}</span>"
                    f"<span class='pt-b'><span class='pt-k'>{esc(_tile_label(p))}</span><b>{esc(p['title'])}</b>"
@@ -1191,33 +1253,32 @@ def board(request: Request) -> Response:
 
     chips = "".join(
         f"<a href='{esc(link(kind=k, category=''))}' class='{'on' if kind == k else ''}'>{esc(lbl)}</a>"
-        for k, lbl in (("", "All"), ("event", "Events"), ("class", "Classes"), ("promo", "Promotions"),
-                       ("notice", "Notices")))
+        for k, lbl in (("", _t("bd_all")), ("event", _t("bd_events")), ("class", _t("bd_classes")),
+                       ("promo", _t("bd_promos")), ("notice", _t("bd_notices"))))
     v = shell.viewer()
     near = ""
     if v.get("city") and not city:
-        near = (f"<a href='{esc(link(city=v['city'], state=v.get('state') or ''))}'>📍 Near {esc(v['city'])}</a>")
-    cat_opts = "<option value=''>All categories</option>" + "".join(
-        f"<option value='{k}'{' selected' if k == cat else ''}>{esc(lbl)}</option>" for k, lbl in posters.CATEGORIES.items())
+        near = (f"<a href='{esc(link(city=v['city'], state=v.get('state') or ''))}'>{esc(_t('bd_near', city=v['city']))}</a>")
+    cat_opts = f"<option value=''>{esc(_t('bd_allcats'))}</option>" + "".join(
+        f"<option value='{k}'{' selected' if k == cat else ''}>{esc(cat_label(k))}</option>" for k in posters.CATEGORIES)
     filters = (f"<form class='bfil' method='get' action='/board'>"
                + (f"<input type='hidden' name='kind' value='{esc(kind)}'>" if kind else "")
                + f"<select name='category' onchange='this.form.submit()'>{cat_opts}</select>"
-               f"<input name='city' placeholder='City' value='{esc(city)}'>{state_select('state', state)}"
-               "<button type='submit' class='btn btn-ghost'>Filter</button>"
-               + (f"<a href='/board'>Clear</a>" if (city or state or cat) else "") + "</form>")
+               f"<input name='city' placeholder='{esc(_t('f_city'))}' value='{esc(city)}'>{state_select('state', state)}"
+               f"<button type='submit' class='btn btn-ghost'>{esc(_t('bd_filter'))}</button>"
+               + (f"<a href='/board'>{esc(_t('bd_clear'))}</a>" if (city or state or cat) else "") + "</form>")
     where = ", ".join(x for x in (city, state) if x)
-    title = "Community board" + (f" · {where}" if where else "")
-    head = (f"<div class='bh'><div><h1>{esc(title)}</h1><p class='muted' style='margin:4px 0 0'>Posters from the "
-            f"community: events, classes, business promotions and notices. Each stays up "
-            f"{settings.posts_max_days} days.</p></div>"
-            "<a class='btn btn-primary' href='/post'>📮 Post a poster — free</a></div>")
+    title = _t("bd_title") + (f" · {where}" if where else "")
+    head = (f"<div class='bh'><div><h1>{esc(title)}</h1><p class='muted' style='margin:4px 0 0'>"
+            f"{esc(_t('bd_sub', days=settings.posts_max_days))}</p></div>"
+            f"<a class='btn btn-primary' href='/post'>{esc(_t('bd_post'))}</a></div>")
     if rows:
         grid = poster_tiles(rows)
         more = (f"<p class='bmore'><a class='btn btn-ghost' href='{esc(link())}{'&' if '?' in link() else '?'}page={page + 1}'>"
-                "More posters →</a></p>" if page * _BOARD_PAGE < total else "")
+                f"{esc(_t('bd_more'))}</a></p>" if page * _BOARD_PAGE < total else "")
     else:
-        grid = ("<div class='bempty'><p><b>No posters here yet.</b></p><p>Have an event, class, sale or notice? "
-                "Drop the poster in and it's up in a minute.</p><p><a class='btn btn-primary' href='/post'>Post a poster</a></p></div>")
+        grid = (f"<div class='bempty'><p><b>{esc(_t('bd_empty'))}</b></p><p>{esc(_t('bd_empty2'))}</p>"
+                f"<p><a class='btn btn-primary' href='/post'>{esc(_t('pp_title'))}</a></p></div>")
         more = ""
     body = head + f"<div class='bchips'>{chips}{near}</div>" + filters + grid + more
     base = settings.public_web_url.rstrip("/")

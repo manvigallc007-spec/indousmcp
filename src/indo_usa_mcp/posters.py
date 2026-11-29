@@ -806,7 +806,8 @@ def _preview(data: bytes) -> dict[str, Any]:
     where = ", ".join(x for x in (f.get("venue"), f.get("city"), f.get("state")) if x) or ("Online" if f.get("online") else "")
     return {"ok": True, "guest": True,
             "_draft": {"rel": rel, "w": img["w"], "h": img["h"], "sha": img["sha256"], "raw": raw},
-            "preview": {"title": f.get("title") or "", "kind": KINDS.get(f["kind"], ""),
+            "preview": {"title": f.get("title") or "", "kind_key": f["kind"], "category_key": f["category"],
+                        "kind": KINDS.get(f["kind"], ""),
                         "category": CATEGORIES.get(f["category"], ""), "when": when, "where": where,
                         "description": f.get("description") or "", "price": extras(shown)["price"] or "",
                         "missing": missing_fields(f), "image": "/uploads/" + variant_path(rel, "thumb")}}

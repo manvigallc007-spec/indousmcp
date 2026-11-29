@@ -776,3 +776,28 @@ def test_daily_report_includes_posters():
     from indo_usa_mcp import reporting
     t = reporting.render_text(reporting.compute_daily_report())
     assert "POSTERS:" in t and "uploads 24h" in t
+
+
+def test_poster_ui_in_telugu_and_hindi(env, monkeypatch):
+    from starlette.testclient import TestClient
+    from indo_usa_mcp.web import app, posts_i18n, security
+    for k, v in posts_i18n.T.items():                          # every string has all three languages
+        assert set(v) == {"en", "hi", "te"} and all(v.values()), k
+    te = TestClient(app, cookies={"lang": "te"})
+    page = te.get("/post").text
+    assert "మీ పోస్టర్‌ను ఇక్కడ వేయండి" in page and '"f_publish": "ప్రచురించండి"' in page
+    assert "సమాజ బోర్డు" in te.get("/board").text
+    security._ATTEMPTS.clear()
+    hi = TestClient(app, cookies={"lang": "hi"})
+    d = hi.post("/post/upload", files={"poster": ("p.png", _png(), "image/png")}).json()
+    assert d["guest"] and "साइन इन" in d["message"] and d["preview"]["kind"] == "कार्यक्रम"
+    _trust()
+    monkeypatch.setattr(posts_web, "portal_email", lambda req: OWNER)
+    live = hi.post("/post/claim").json()
+    assert live["status"] == "live" and "लाइव" in live["message"]
+    p = posters.get(live["post"]["id"])
+    assert "रास्ता" in hi.get(posters.path_for(p)).text or "कैलेंडर" in hi.get(posters.path_for(p)).text
+    assert "मेरे पोस्टर" in hi.get("/account/posts").text
+    en = client.post("/post/upload", files={"poster": ("x.txt", b"not an image", "text/plain")}).json()
+    assert en["message"].startswith("Please choose")                 # English unchanged
+    security._ATTEMPTS.clear()

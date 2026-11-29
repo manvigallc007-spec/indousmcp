@@ -155,6 +155,10 @@ _T: dict[str, dict[str, str]] = {
     "back_listing": {"en": "Back to the listing", "hi": "लिस्टिंग पर वापस जाएँ", "te": "లిస్టింగ్‌కు తిరిగి వెళ్ళండి"},
 }
 
+from .posts_i18n import T as _POSTS_T  # noqa: E402  (posters UI strings live in their own file)
+
+_T.update(_POSTS_T)
+
 
 def page_lang(request: Request) -> str:
     """Visitor's UI language: the `lang` cookie (set by the chat) first, then Accept-Language, else en."""
