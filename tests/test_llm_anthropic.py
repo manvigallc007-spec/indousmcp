@@ -141,3 +141,71 @@ def test_health_check_never_prints_the_key(monkeypatch):
     info = assistant.diagnose()
     assert info["last_resort"]["status"] == "ok" and info["last_resort"]["model"] == "claude-opus-5-5"
     assert "sk-ant-test" not in str(info)
+
+
+# ------------------------------------------------------------------------------- daily $ cap
+import datetime as _dt
+
+import pytest
+
+from indo_usa_mcp import db, llm_budget
+
+_TEST_DAY = _dt.date(2000, 1, 1)
+
+
+@pytest.fixture()
+def budget(monkeypatch):
+    monkeypatch.setattr(llm_budget, "today", lambda: _TEST_DAY)
+    monkeypatch.setattr(settings, "paid_llm_daily_cap_usd", 5.0)
+    db.execute("DELETE FROM llm_spend WHERE day = %s", (_TEST_DAY,))
+    sent = []
+    monkeypatch.setattr("indo_usa_mcp.pipeline.outreach.send_email", lambda *a, **k: sent.append(a) or True)
+    yield sent
+    db.execute("DELETE FROM llm_spend WHERE day = %s", (_TEST_DAY,))
+
+
+def test_cost_uses_list_prices():
+    assert llm_budget.cost_of("claude-opus-5-5", 1_000_000, 0) == 4.0
+    assert llm_budget.cost_of("claude-opus-5-5", 0, 1_000_000) == 20.0
+    assert llm_budget.cost_of("claude-haiku-5-5", 2_000_000, 1_000_000) == pytest.approx(0.7)
+    assert llm_budget.cost_of("some-new-model", 1_000_000, 0) == 10.0     # unknown -> priced high
+
+
+def test_spend_is_recorded_from_real_token_counts(monkeypatch, budget):
+    _setup(monkeypatch)
+    calls = []
+    fake = _fake_client(calls)
+
+    def create(**kw):
+        calls.append(kw)
+        return types.SimpleNamespace(stop_reason="end_turn", model="claude-opus-5-5",
+                                     usage=types.SimpleNamespace(input_tokens=3000, output_tokens=500),
+                                     content=[types.SimpleNamespace(type="text", text="hi")])
+
+    fake.messages.create = create
+    monkeypatch.setattr(llm_anthropic, "_client", lambda key: fake)
+    llm_anthropic.chat(assistant._claude_endpoint(), {"messages": [{"role": "user", "content": "x"}]})
+    assert llm_budget.spent_today() == pytest.approx(3000 * 4 / 1e6 + 500 * 20 / 1e6)   # $0.022
+    assert calls[0]["max_tokens"] == 8000
+
+
+def test_cap_stops_claude_for_the_day_and_emails_once(monkeypatch, budget):
+    _setup(monkeypatch)
+    llm_budget.record("anthropic", "claude-opus-5-5", 1_000_000, 50_000)      # $4 + $1 = $5
+    assert llm_budget.allow() is False and llm_budget.allow() is False
+    assert len(budget) == 1 and "cap" in budget[0][1]
+    called = []
+    monkeypatch.setattr(llm_anthropic, "_client", lambda key: called.append(1))
+    with pytest.raises(llm_budget.BudgetExceeded):
+        llm_anthropic.chat(assistant._claude_endpoint(), {"messages": [{"role": "user", "content": "x"}]})
+    assert called == []                                                       # no paid call made
+    assert assistant._describe(llm_budget.BudgetExceeded("x"))[0] == 429      # reads as "busy", not "bad poster"
+    st = llm_budget.status()
+    assert st["paused_for_today"] and st["spent_today_usd"] == pytest.approx(5.0)
+
+
+def test_under_the_cap_is_allowed_and_zero_cap_means_never(monkeypatch, budget):
+    llm_budget.record("anthropic", "claude-opus-5-5", 100_000, 10_000)        # $0.60
+    assert llm_budget.allow() is True
+    monkeypatch.setattr(settings, "paid_llm_daily_cap_usd", 0)
+    assert llm_budget.allow() is False

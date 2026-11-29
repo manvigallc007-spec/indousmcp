@@ -1152,6 +1152,8 @@ def diagnose() -> dict[str, Any]:
         info["backup"] = {"status": "off", "reason": "No backup LLM. Set LLM_FALLBACK_API_KEY=<free Gemini key> "
                           "(aistudio.google.com) in .env so Dost keeps answering if the main model fails."}
     cl = _claude_endpoint()
+    from . import llm_budget
+    info["paid_budget"] = llm_budget.status("anthropic")
     info["last_resort"] = ({"provider": "anthropic", "model": cl["model"], "api_key_set": True, **_ping(cl)}
                            if cl else {"status": "off", "reason": "Optional. Set ANTHROPIC_API_KEY in .env to "
                                        "use Claude when both Groq and Gemini fail (paid)."})

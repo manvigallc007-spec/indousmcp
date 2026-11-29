@@ -96,9 +96,13 @@ def convert(messages: list[dict]) -> tuple[str, list[dict]]:
 def chat(ep: dict, payload: dict) -> dict:
     """One Claude call for an OpenAI-shaped payload. Returns {"content": text}. Raises the SDK's
     errors (they carry .status_code) so the caller's failover/logging works unchanged."""
+    from . import llm_budget
+    if not llm_budget.allow("anthropic"):
+        raise llm_budget.BudgetExceeded("daily spending cap for the paid AI model reached")
     system, msgs = convert(payload.get("messages") or [])
     kwargs: dict[str, Any] = {
-        "model": ep["model"], "max_tokens": 16000, "messages": msgs,
+        # 8000 output tokens bounds one call's cost (about 16 cents on Opus 5.5) under the daily cap
+        "model": ep["model"], "max_tokens": 8000, "messages": msgs,
         "output_config": {"effort": settings.anthropic_effort or "low"},
     }
     if system:
@@ -109,6 +113,10 @@ def chat(ep: dict, payload: dict) -> dict:
                                            **kwargs)
     else:
         resp = client.messages.create(**kwargs)
+    usage = getattr(resp, "usage", None)
+    if usage is not None:
+        llm_budget.record("anthropic", getattr(resp, "model", None) or ep["model"],
+                          getattr(usage, "input_tokens", 0) or 0, getattr(usage, "output_tokens", 0) or 0)
     if resp.stop_reason == "refusal":
         raise RuntimeError("Claude declined this request (refusal)")
     text = "".join(getattr(b, "text", "") for b in resp.content if b.type == "text").strip()

@@ -305,6 +305,9 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-opus-5-5"
     anthropic_effort: str = "low"
+    # Daily spending cap (USD) for the paid model. Once today's Claude cost reaches it, Claude is
+    # skipped until midnight (SOCIAL_TIMEZONE) and the admin is emailed. 0 = never use the paid model.
+    paid_llm_daily_cap_usd: float = 5.0
     # Automatic BACKUP LLM. If the main provider fails (model retired, key revoked, outage, rate
     # limit), the same request is retried here, and the admin is emailed about the main one.
     # Blank key = no backup. Default backup is Google Gemini's free tier (key: aistudio.google.com).

@@ -295,6 +295,10 @@ and reads posters. To turn it on:
 
 Defaults: `ANTHROPIC_MODEL=claude-opus-5-5`, `ANTHROPIC_EFFORT=low`. Remove the key to switch it off.
 
+**Daily cap:** `PAID_LLM_DAILY_CAP_USD=5` (default). Each Claude call's real cost is recorded; once today's total
+reaches the cap, Claude is skipped until midnight (US Central) and you get one email. `llm-check` shows
+`paid_budget` (today's spend). Keep a monthly spend limit in the Anthropic console as a second safety net.
+
 ## Community posters (drop a poster in, live for 7 days)
 
 People post an event, class, business promotion or community notice by dropping the poster into
