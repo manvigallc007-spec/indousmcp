@@ -558,7 +558,22 @@ def _post(ep: dict, payload: dict, timeout: float | None = None) -> dict:
                       headers={"Authorization": f"Bearer {ep['key']}"},
                       json={**payload, "model": ep["model"]}, timeout=timeout or settings.llm_timeout_s)
     resp.raise_for_status()
-    return resp.json()["choices"][0]["message"]
+    return _strip_reasoning(resp.json()["choices"][0]["message"])
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
+
+
+def _strip_reasoning(msg: dict) -> dict:
+    """Drop a reasoning model's <think>...</think> block (or a stray closing tag) from the reply.
+    A router such as `openrouter/auto` can pick a reasoning model that writes it into the content."""
+    text = msg.get("content")
+    if isinstance(text, str) and "think>" in text.lower():
+        text = _THINK_RE.sub("", text)
+        if "</think>" in text.lower():
+            text = re.split(r"</think>", text, flags=re.I)[-1]
+        msg = {**msg, "content": text.strip()}
+    return msg
 
 
 def _describe(exc: Exception) -> tuple[int | None, str]:

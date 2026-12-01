@@ -32,6 +32,32 @@ def test_groq_preset_fills_base_url_model_and_tools():
     assert s.effective_llm_use_tools is True
 
 
+def test_openrouter_preset_fills_base_url_model_and_tools():
+    s = Settings(llm_provider="openrouter", llm_base_url="", llm_model="", _env_file=None)
+    assert s.llm_enabled is True
+    assert s.effective_llm_base_url == "https://openrouter.ai/api/v1"
+    assert s.effective_llm_model == "openrouter/auto"
+    assert s.effective_llm_use_tools is True
+    # a pinned model still wins over the preset
+    s = Settings(llm_provider="openrouter", llm_model="some/model", _env_file=None)
+    assert s.effective_llm_model == "some/model"
+
+
+def test_reasoning_block_is_stripped_from_a_reply():
+    from indo_usa_mcp.assistant import _strip_reasoning
+    assert _strip_reasoning({"content": "<think>plan\nmore</think>\nNamaste!"})["content"] == "Namaste!"
+    assert _strip_reasoning({"content": "leftover</think> Hello"})["content"] == "Hello"
+    assert _strip_reasoning({"content": "I think so"})["content"] == "I think so"
+    assert _strip_reasoning({"content": None, "tool_calls": [1]}) == {"content": None, "tool_calls": [1]}
+
+
+def test_mcp_dependency_stays_below_2():
+    # mcp 2.x removed mcp.server.fastmcp, which server.py imports (crash loop 2026-11-30).
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"mcp>=1.2.0,<2"' in text
+
+
 def test_ollama_preset_uses_grounded_mode():
     s = Settings(llm_provider="ollama", _env_file=None)
     assert s.effective_llm_base_url.endswith(":11434/v1")
