@@ -13,6 +13,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 #  - ollama: self-hosted, truly $0 forever, slow on CPU. Key is ignored ("ollama").
 #  - groq:   free tier, ~1s, no credit card. Fast + good quality. Needs a free LLM_API_KEY.
 #  - gemini: Google AI Studio free tier, OpenAI-compatible endpoint. Needs a free LLM_API_KEY.
+#  - openrouter: one paid key, many models (OpenAI-compatible). `openrouter/auto` lets OpenRouter
+#    pick a model that supports the request (tool calls included); set LLM_MODEL to pin one.
+#    Poster reading still needs the Gemini backup key (LLM_FALLBACK_API_KEY) or ANTHROPIC_API_KEY.
 # NEWER FREE MODELS (opt in without a redeploy — set LLM_MODEL in .env after confirming the exact id
 # in your provider dashboard, since ids churn): gemini -> `gemini-3.8-flash` (newer, also multimodal so
 # flyer vision keeps working); groq -> its current flagship free model. The preset defaults below stay
@@ -27,6 +30,8 @@ _LLM_PRESETS: dict[str, dict] = {
     "gemini": {"llm_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                # gemini-2.5-flash is closed to new API keys (404 "no longer available to new users").
                "llm_model": "gemini-3.8-flash", "llm_use_tools": False},
+    "openrouter": {"llm_base_url": "https://openrouter.ai/api/v1",
+                   "llm_model": "openrouter/auto", "llm_use_tools": True},
 }
 
 
@@ -281,7 +286,8 @@ class Settings(BaseSettings):
 
     # Human chatbot front-end (/chat). Pluggable LLM via the OpenAI-compatible chat API.
     #   llm_provider = "search"           -> no LLM, templated semantic-search replies (default, $0)
-    #   llm_provider = "ollama"|"groq"|"gemini" -> a preset (see _LLM_PRESETS): just add LLM_API_KEY
+    #   llm_provider = "ollama"|"groq"|"gemini"|"openrouter" -> a preset (see _LLM_PRESETS): just
+    #                                        add LLM_API_KEY
     #   llm_provider = "llm"              -> fully custom: set llm_base_url + llm_model yourself
     # The API key NEVER lives in code — set LLM_API_KEY via .env / environment only.
     #   Quick start (free, fast): LLM_PROVIDER=groq + LLM_API_KEY=<your free Groq key>.
