@@ -69,8 +69,8 @@ def main(base: str) -> int:
     code, theme, _ = _get(base, "/theme.css")
     check("/theme.css served", code == 200, f"HTTP {code}")
     check("palette has light + dark",
-          "--brand:" in theme and ':root[data-theme="dark"]' in theme
-          and "prefers-color-scheme: dark" in theme)
+          # light is the default since the 2026-11-29 redesign; dark comes only from the toggle
+          "--brand:" in theme and ':root[data-theme="dark"]' in theme)
     check("contrast-safe fill token exists", "--brand-fill:" in theme)
 
     code, mapjs, _ = _get(base, "/map.js")
@@ -126,7 +126,7 @@ def main(base: str) -> int:
         call = city.find("naMap('m")
         if check(f"map renders on {city_path}", call != -1, "no map in the page"):
             # the client must be in place before the inline call that uses it, however it is loaded
-            loader = max(city.find('<script src="/map.js">'),
+            loader = max(city.find('<script src="/map.js'),          # with or without ?v=N
                          city.find("window.naMap=window.naMap||"))
             check("map client loads before it is called", loader != -1 and loader < call,
                   f"loader={loader} call={call}")
