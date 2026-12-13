@@ -71,3 +71,17 @@ def test_listing_page_in_hindi():
     r = _get(f"/listing/restaurants/{row['id']}", "hi")
     assert r.status_code == 200
     assert "परिचय" in r.text or "व्यवसाय को संदेश भेजें" in r.text
+
+
+def test_event_dates_follow_the_language():
+    import datetime
+    d = datetime.datetime(2026, 11, 8, 13, 0)          # a Sunday
+    assert i18n.day_heading(d) == "Sunday, November 8"
+    assert i18n.month_short(d) == "Nov"
+    for code, head, mon in (("hi", "रविवार, 8 नवंबर", "नव"), ("te", "ఆదివారం, నవంబర్ 8", "నవం")):
+        tok = i18n._CURRENT.set(code)
+        try:
+            assert i18n.day_heading(d) == head and i18n.month_short(d) == mon
+            assert i18n.day_short(d) != "Sun"
+        finally:
+            i18n._CURRENT.reset(tok)

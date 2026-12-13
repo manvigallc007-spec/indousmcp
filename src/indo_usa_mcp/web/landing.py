@@ -1117,7 +1117,7 @@ def events_page(request: Request) -> HTMLResponse:
              + chip(t("e_puja"), category="puja") + chip(t("e_garba"), category="garba")
              + chip(t("e_festivals"), category="festival") + chip(t("e_concerts"), category="concert")
              + chip(t("e_workshops"), category="workshop") + chip(t("e_dance"), category="dance") + "</div>")
-    head = (f"<nav class='crumbs'><a href='/'>Home</a> › Events</nav>"
+    head = (f"<nav class='crumbs'><a href='/'>{html.escape(t('nav_home'))}</a> › {html.escape(i18n.vlabel('events'))}</nav>"
             f"<div class='evhead'><div><h1>{html.escape(h1)}</h1>"
             f"<p class='muted'>{html.escape(t('e_sub'))} "
             f"<a href='/chat'>{html.escape(t('e_ask').format(name=settings.assistant_name))}</a></p></div>"
@@ -1139,7 +1139,7 @@ def events_page(request: Request) -> HTMLResponse:
     graph = []
     for r in rows:
         st = _local(r.get("start_at"), r.get("state"))
-        day_key = st.strftime("%A, %B ") + str(st.day) if hasattr(st, "strftime") else "Upcoming"
+        day_key = i18n.day_heading(st) if hasattr(st, "strftime") else "Upcoming"
         if day_key not in groups:
             groups[day_key] = []
             order.append(day_key)
@@ -1158,7 +1158,7 @@ def events_page(request: Request) -> HTMLResponse:
         if desc.lower().startswith((r.get("name") or "").lower()[:25].lower()) and " event " in desc[:160].lower():
             desc = ""                                     # generated filler ("X is a puja event at …")
         cat = (r.get("category") or "").title()
-        mon = st.strftime("%b") if hasattr(st, "strftime") else ""
+        mon = i18n.month_short(st) if hasattr(st, "strftime") else ""
         dnum = str(st.day) if hasattr(st, "strftime") else ""
         thumb = (f"<span class='ev-img'><img src='{html.escape(img)}' alt='' loading='lazy'></span>" if img else "")
         inner = (f"<span class='ev-date'><b>{dnum}</b><span>{mon}</span></span>{thumb}"

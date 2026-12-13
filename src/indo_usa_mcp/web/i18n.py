@@ -209,6 +209,20 @@ def vlabel(v: str, fallback: str = "") -> str:
     return fallback or v
 
 
+def day_heading(dt) -> str:
+    """'Sunday, November 8' / 'रविवार, 8 नवंबर' / 'ఆదివారం, నవంబర్ 8'."""
+    d, m = tr(f"dayf_{dt.weekday()}"), tr(f"mon_{dt.month}")
+    return f"{d}, {dt.day} {m}" if lang() == "hi" else f"{d}, {m} {dt.day}"
+
+
+def month_short(dt) -> str:
+    return tr(f"mons_{dt.month}")
+
+
+def day_short(dt) -> str:
+    return tr("day_" + ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")[dt.weekday()])
+
+
 def html_lang() -> str:
     """For <html lang="...">. Claiming English for Hindi text mispronounces it in screen readers
     and tells search engines the wrong thing."""

@@ -141,3 +141,19 @@ T: dict[str, dict[str, str]] = {
     "e_by_city": {"en": "Events by city", "hi": "शहर के अनुसार कार्यक्रम", "te": "నగరం వారీగా కార్యక్రమాలు"},
     "e_poster": {"en": "Poster", "hi": "पोस्टर", "te": "పోస్టర్"},
 }
+
+# ---- dates (full day names, full + short month names) for event headings and date badges
+_DAYS = [("Monday", "सोमवार", "సోమవారం"), ("Tuesday", "मंगलवार", "మంగళవారం"), ("Wednesday", "बुधवार", "బుధవారం"),
+         ("Thursday", "गुरुवार", "గురువారం"), ("Friday", "शुक्रवार", "శుక్రవారం"), ("Saturday", "शनिवार", "శనివారం"),
+         ("Sunday", "रविवार", "ఆదివారం")]
+_MONTHS = [("January", "जनवरी", "జనవరి", "जन", "జన"), ("February", "फ़रवरी", "ఫిబ్రవరి", "फ़र", "ఫిబ్ర"),
+           ("March", "मार्च", "మార్చి", "मार्च", "మార్చి"), ("April", "अप्रैल", "ఏప్రిల్", "अप्रै", "ఏప్రి"),
+           ("May", "मई", "మే", "मई", "మే"), ("June", "जून", "జూన్", "जून", "జూన్"),
+           ("July", "जुलाई", "జులై", "जुला", "జులై"), ("August", "अगस्त", "ఆగస్టు", "अग", "ఆగ"),
+           ("September", "सितंबर", "సెప్టెంబర్", "सित", "సెప్టెం"), ("October", "अक्टूबर", "అక్టోబర్", "अक्टू", "అక్టో"),
+           ("November", "नवंबर", "నవంబర్", "नव", "నవం"), ("December", "दिसंबर", "డిసెంబర్", "दिस", "డిసెం")]
+for _i, (_en, _hi, _te) in enumerate(_DAYS):
+    T[f"dayf_{_i}"] = {"en": _en, "hi": _hi, "te": _te}
+for _i, (_en, _hi, _te, _hs, _ts) in enumerate(_MONTHS, start=1):
+    T[f"mon_{_i}"] = {"en": _en, "hi": _hi, "te": _te}
+    T[f"mons_{_i}"] = {"en": _en[:3], "hi": _hs, "te": _ts}

@@ -258,8 +258,8 @@ def _events(city: str, state: str) -> str:
         for e in rows:
             dt = _posters.local(e.get("start_at"), e.get("state"))
             day = dt.strftime("%d") if hasattr(dt, "strftime") else ""
-            mon = dt.strftime("%b") if hasattr(dt, "strftime") else ""
-            when = dt.strftime("%a · %I:%M %p").replace(" 0", " ") if hasattr(dt, "strftime") else ""
+            mon = i18n.month_short(dt) if hasattr(dt, "strftime") else ""
+            when = (i18n.day_short(dt) + dt.strftime(" · %I:%M %p").replace(" 0", " ")) if hasattr(dt, "strftime") else ""
             loc = ", ".join(x for x in ((e.get("venue_name") or "").split(",")[0].strip(), e.get("city")) if x)
             post = by_event.get(e["id"])
             eimg = _posters.thumb_src(post) if post and post.get("image_path") else images.event_image(e)
